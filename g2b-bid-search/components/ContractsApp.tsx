@@ -195,12 +195,12 @@ export default function ContractsApp({ authEnabled }: { authEnabled: boolean }) 
       </header>
       <main className="wrap">
         <p className="intro">서울(본청·25개 구), 성남, 수원, 안동, 문경의 수의계약을 모아 보여 줍니다. 매주 월요일 새벽에 최근 2주를 다시 받아 갱신합니다.</p>
-        <p className="small muted" style={{ margin: "0 0 14px" }}>
-          데이터 수집 현황:{" "}
+        <div className="notice info">
+          <b>데이터 수집 현황</b>{" "}
           {(data?.sources ?? []).length
             ? data!.sources.map((s) => `${SOURCE_LABEL[s.source] ?? s.source} ${s.last_day ?? "-"}까지 (${s.last_update ?? "-"} 수집)`).join(" · ")
             : "불러오는 중…"}
-        </p>
+        </div>
 
         <section className="panel filters" aria-label="검색 조건">
           <div className="filter-row">
