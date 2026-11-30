@@ -22,3 +22,21 @@ export function safeEqual(a: string, b: string) {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+
+// 개발자 전용 비밀번호(DEV_PASSWORD). 이 비밀번호로 로그인하면 일반 로그인에 더해 개발자 쿠키를 받고,
+// 개발자 전용 기능(디딤돌 [수집] 버튼 등)이 보인다. 값은 환경 변수에만 두고 저장소에는 넣지 않는다.
+export const DEV_COOKIE = "g2b_dev";
+
+export function devEnabled() {
+  return Boolean(process.env.DEV_PASSWORD);
+}
+
+/** 개발자 쿠키 값이 맞는지 확인 (일반 세션 토큰과 구분되게 비밀번호 앞에 접두어를 붙여 만든다) */
+export async function isDevToken(cookie: string | undefined): Promise<boolean> {
+  if (!devEnabled() || !cookie) return false;
+  return safeEqual(cookie, await sessionToken(`dev:${process.env.DEV_PASSWORD}`));
+}
+
+export async function devToken(): Promise<string> {
+  return sessionToken(`dev:${process.env.DEV_PASSWORD}`);
+}

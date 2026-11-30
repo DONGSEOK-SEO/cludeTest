@@ -3,7 +3,7 @@
 // 사업자등록번호 등 NTIS 매뉴얼이 대외 공개를 허용하지 않은 항목은 아예 받지도, 보여주지도 않는다.
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ntisDetailUrl, type DidimdolItem, type DidimdolListResult } from "@/lib/didimdol-types";
+import { ntisDetailUrl, type CollectRequestState, type DidimdolItem, type DidimdolListResult } from "@/lib/didimdol-types";
 import { downloadXlsx } from "./exportXlsx";
 import { errorText, getJson, won } from "./format";
 import SiteNav from "./SiteNav";
@@ -17,7 +17,7 @@ interface Filters {
 
 const num = (v: string | number | null) => (v == null || v === "" ? null : Number(v));
 
-export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
+export default function DidimdolApp({ authEnabled, isDev = false }: { authEnabled: boolean; isDev?: boolean }) {
   const router = useRouter();
   const [f, setF] = useState<Filters>({ year: "", track: "", q: "", sort: "year" });
   const [applied, setApplied] = useState(f);
@@ -26,6 +26,8 @@ export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [exporting, setExporting] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = useCallback(() => setReloadKey((k) => k + 1), []);
 
   useEffect(() => {
     const toLogin = () => router.push("/login");
@@ -69,7 +71,7 @@ export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
       .then(setData, (e) => (e as Error).name !== "AbortError" && setError(e))
       .finally(() => setLoading(false));
     return () => c.abort();
-  }, [applied, page, queryString]);
+  }, [applied, page, queryString, reloadKey]);
 
   function apply(patch: Partial<Filters> = {}) {
     const next = { ...f, ...patch };
@@ -148,7 +150,7 @@ export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
       <main className="wrap">
         <p className="intro">
           중소기업 창업성장기술개발사업(디딤돌) 선정기업을 NTIS(국가과학기술지식정보서비스) 국가R&D 과제검색 서비스에서 모아 보여 줍니다.
-          매달 1회 새로 받은 과제를 더합니다.
+          새로 등록된 과제는 수집할 때마다 더해집니다.
         </p>
         <div className="notice info">
           <b>데이터 수집 현황</b>{" "}
@@ -156,6 +158,7 @@ export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
             ? `마지막 수집 ${data.lastCollect.finished_at ?? "-"}${data.lastCollect.ok === false ? " (일부 실패)" : ""} · 현재 ${data.companyCount.toLocaleString()}개 기업, ${data.total.toLocaleString()}건`
             : "불러오는 중…"}
         </div>
+        {isDev && <CollectPanel onDone={reload} />}
 
         <section className="panel filters" aria-label="검색 조건">
           <div className="filter-row">
@@ -317,5 +320,78 @@ export default function DidimdolApp({ authEnabled }: { authEnabled: boolean }) {
         </section>
       </main>
     </>
+  );
+}
+
+const STATUS_TEXT: Record<CollectRequestState["status"], string> = {
+  idle: "요청 없음",
+  pending: "요청됨 · 수집 PC가 10분 안에 시작합니다(PC가 켜져 있어야 함)",
+  running: "수집 중…",
+  done: "완료",
+  failed: "실패",
+};
+
+const kst = (iso?: string) =>
+  iso ? new Date(iso).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" }) : "-";
+
+/** 개발자 전용 [수집] 버튼. NTIS IP 제한 때문에 실제 수집은 개발자 PC가 요청을 받아 처리한다 */
+function CollectPanel({ onDone }: { onDone: () => void }) {
+  const [s, setS] = useState<CollectRequestState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const active = s?.status === "pending" || s?.status === "running";
+
+  useEffect(() => {
+    let prev: CollectRequestState["status"] | undefined;
+    let stop = false;
+    async function poll() {
+      try {
+        const next = await getJson<CollectRequestState>("/api/didimdol/collect");
+        if (stop) return;
+        if ((prev === "pending" || prev === "running") && next.status === "done") onDone();
+        prev = next.status;
+        setS(next);
+      } catch (e) {
+        if (!stop) setErr(e);
+      }
+    }
+    poll();
+    const t = setInterval(poll, 15_000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [onDone]);
+
+  async function request() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/didimdol/collect", { method: "POST" });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(body?.error?.message ?? `요청 실패(${res.status})`);
+      setS(body as CollectRequestState);
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="notice info" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+      <b>개발자 전용</b>
+      <button type="button" className="btn primary" onClick={request} disabled={busy || active || !s}>
+        {active ? "수집 대기·진행 중" : "수집"}
+      </button>
+      <span className="small">
+        상태: {s ? STATUS_TEXT[s.status] : "불러오는 중…"}
+        {s?.status === "pending" && ` (요청 ${kst(s.requestedAt)})`}
+        {s?.status === "running" && ` (시작 ${kst(s.startedAt)})`}
+        {s?.status === "failed" && s.error && ` · ${s.error}`}
+        {s?.last && ` · 직전 수집 ${kst(s.last.finishedAt)} ${s.last.ok ? `${s.last.fetched.toLocaleString()}건` : "실패"}`}
+      </span>
+      {Boolean(err) && <span className="small">{errorText(err)}</span>}
+    </div>
   );
 }

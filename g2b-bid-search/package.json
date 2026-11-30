@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "collect:didimdol": "tsx --conditions=react-server --env-file=.env.local scripts/collect-didimdol-local.ts",
+    "collect:didimdol:poll": "tsx --conditions=react-server --env-file=.env.local scripts/collect-didimdol-local.ts --poll"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
@@ -24,6 +26,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "tsx": "^4.19.2",
     "typescript": "^5"
   }
 }

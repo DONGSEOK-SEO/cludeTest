@@ -41,3 +41,14 @@ export interface DidimdolListResult {
 
 /** NTIS 과제상세페이지 링크 생성 (허용 항목 밖의 정보는 원문에서 확인) */
 export const ntisDetailUrl = (projectNumber: string) => `https://www.ntis.go.kr/project/pjtInfo.do?pjtId=${projectNumber}`;
+
+/** [수집] 버튼 요청 상태 (개발자 전용) */
+export interface CollectRequestState {
+  status: "idle" | "pending" | "running" | "done" | "failed";
+  requestedAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+  /** 직전 수집 결과 */
+  last?: { finishedAt: string; ok: boolean; fetched: number; total: number };
+}

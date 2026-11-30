@@ -43,6 +43,19 @@
   - 조달청 API는 하루 약 7회 호출이라 개발계정(하루 1,000회)으로 하루 약 140일치씩, 2년은 6일쯤 걸린다.
 - 담당자·업체 연락처, 대표자 이름, 업체 주소는 저장하지 않는다.
 
+## 디딤돌 R&D 선정기업 (`/didimdol`)
+
+NTIS 국가R&D 과제검색 오픈API에서 내역사업명에 "디딤돌"이 들어간 과제를 DB(Postgres, 수의계약과 같은 DB)에 모아 보여 준다.
+
+- NTIS 오픈API는 **신청할 때 등록한 IP에서만** 받아 준다. Vercel 서버는 IP가 고정되지 않아 "접근 허용 IP가 아닙니다"로 막히므로, 수집은 등록한 개발자 PC에서 한다.
+- **[수집] 버튼**: 개발자 비밀번호(`DEV_PASSWORD`)로 로그인하면 화면에 보인다. 버튼은 요청만 Redis에 남긴다(PC가 Postgres를 자주 깨우지 않게).
+  - 개발자 PC의 Windows 작업 스케줄러("BuildTalk Didimdol Collect Poll")가 10분마다 `scripts/didimdol-poll.vbs`로 `npm run collect:didimdol:poll`을 실행한다.
+  - 요청이 있으면 `POST /api/admin/didimdol/claim` → NTIS 수집 → `POST /api/admin/didimdol/report`. 화면은 15초마다 상태를 다시 읽는다.
+  - PC가 꺼져 있으면 요청은 대기했다가 PC를 켜면 처리된다. 수집 중으로 1시간이 넘으면 실패로 바뀐다.
+  - 기록: 요청이 있을 때만 `.cache/didimdol-poll.log`에 남는다.
+- 바로 수집: `npm run collect:didimdol` (PC의 `.env.local`에 `NTIS_AUTH_KEY`, `DATABASE_URL`, poll 모드는 `CRON_SECRET`도 필요).
+- 이미 받은 과제는 갱신만 되므로 여러 번 수집해도 중복되지 않는다.
+
 ## API 제약과 대응
 
 - 입찰·낙찰 조회 기간은 **달력 날짜로 최대 7일**(넘으면 오류 07). 화면이 기간을 7일 구간으로 나눠 차례로 부르고 "2/5 구간 조회 중"처럼 진행 상황을 보여 줍니다.
@@ -78,6 +91,8 @@ npm run dev                  # http://localhost:3000
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | 배포 시 권장 | Upstash Redis(Vercel Storage) 연결 정보. 연결하면 Vercel에 자동으로 들어갑니다. `UPSTASH_REDIS_REST_URL/TOKEN` 이름도 받습니다 |
 | `DATABASE_URL` (또는 `POSTGRES_URL`) | 수의계약 기능에 필요 | Vercel Storage에서 Neon을 연결하면 자동으로 들어감 |
 | `CRON_SECRET` | 수의계약 기능에 필요 | 예약 실행·관리용 주소를 여는 비밀값. Vercel 예약 실행이 이 값을 자동으로 보냄 |
+| `DEV_PASSWORD` | 선택 | 개발자 전용 비밀번호. 이 비밀번호로 로그인하면 디딤돌 [수집] 버튼이 보인다 |
+| `NTIS_AUTH_KEY` | 수집 PC에 필요 | NTIS 오픈API 인증키. 등록한 IP(개발자 PC)에서만 동작 |
 | `DAILY_LIMIT` | 아니오 | 화면에 보여 줄 일일 한도(기본 1000). 운영계정으로 바꾸면 고칩니다 |
 | `CACHE_DIR` | 아니오 | Redis가 없을 때 파일 캐시 위치 |
 
