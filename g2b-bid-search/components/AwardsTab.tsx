@@ -45,10 +45,37 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
   const [region, setRegion] = useState("");
   const [company, setCompany] = useState<string | null>(null);
   const [openRow, setOpenRow] = useState<string | null>(null);
+  type Nav = { period: Period; custom: typeof custom; range: typeof range; company: string | null; region: string; q: string };
 
   useEffect(() => {
     run(industry.cd, range.from, range.to);
   }, [industry.cd, range, run]);
+
+  // 업체 클릭 등으로 조회 조건을 바꿀 때마다 브라우저 기록에 남겨서, 뒤로가기를 누르면
+  // 탭을 벗어나는 게 아니라 그 전 조회 조건으로 돌아가게 한다. (최초 진입 상태를 앵커로 기록)
+  useEffect(() => {
+    window.history.replaceState({ g2bAwards: true, period: "1m", custom, range, company: null, region: "", q: "" } satisfies { g2bAwards: true } & Nav, "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    function onPop(e: PopStateEvent) {
+      const s = e.state as ({ g2bAwards?: boolean } & Nav) | null;
+      if (!s?.g2bAwards) return;
+      setPeriod(s.period);
+      setCustom(s.custom);
+      setRange(s.range);
+      setCompany(s.company);
+      setRegion(s.region);
+      setQ(s.q);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  function pushNav(patch: Partial<Nav> = {}) {
+    window.history.pushState({ g2bAwards: true, period, custom, range, company, region, q, ...patch }, "");
+  }
 
   function choosePeriod(p: Period) {
     setCustomError("");
@@ -64,7 +91,9 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
     setPending6m(false);
     setPeriod(p);
     setCompany(null);
-    setRange({ from: addDays(today, -days), to: today });
+    const nextRange = { from: addDays(today, -days), to: today };
+    setRange(nextRange);
+    pushNav({ period: p, company: null, range: nextRange });
   }
 
   function applyCustom() {
@@ -76,6 +105,12 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
     setCustomError("");
     setCompany(null);
     setRange({ from, to });
+    pushNav({ period: "custom", company: null, range: { from, to } });
+  }
+
+  function chooseCompany(key: string | null) {
+    setCompany(key);
+    pushNav({ company: key });
   }
 
   // 구간마다 겹쳐 오는 건을 없애고, 실제 개찰일이 조회 기간 밖인 결과는 뺀다
@@ -259,7 +294,7 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
           <>
             {" · "}
             <b>{selectedCompany.name}</b>의 낙찰만 보는 중{" "}
-            <button type="button" className="link-btn" onClick={() => setCompany(null)}>
+            <button type="button" className="link-btn" onClick={() => chooseCompany(null)}>
               전체 보기
             </button>
           </>
@@ -331,7 +366,7 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
                     <td className="org">{a.dminstt}</td>
                     <td className="nowrap">{a.openDt}</td>
                     <td className="winner">
-                      <button type="button" className="link-btn" onClick={() => setCompany(companyKey(a))} title="이 업체의 낙찰만 보기">
+                      <button type="button" className="link-btn" onClick={() => chooseCompany(companyKey(a))} title="이 업체의 낙찰만 보기">
                         {a.winner}
                       </button>
                     </td>
@@ -382,7 +417,7 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
               {comp.sorted.map((c) => (
                 <tr key={c.key} className="main">
                   <td>
-                    <button type="button" className="link-btn" onClick={() => setCompany(c.key)}>
+                    <button type="button" className="link-btn" onClick={() => chooseCompany(c.key)}>
                       {c.name}
                     </button>
                   </td>

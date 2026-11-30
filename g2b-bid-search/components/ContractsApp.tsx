@@ -64,6 +64,25 @@ export default function ContractsApp({ authEnabled }: { authEnabled: boolean }) 
     return () => window.removeEventListener("g2b:auth-required", toLogin);
   }, [router]);
 
+  // 업체 클릭 등으로 필터를 바꿀 때마다 브라우저 기록에 남겨서, 뒤로가기를 누르면
+  // 사이트를 벗어나는 게 아니라 그 전 필터 값으로 돌아가게 한다.
+  useEffect(() => {
+    window.history.replaceState({ g2bContracts: true, f, applied: f, page: 1 }, "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    function onPop(e: PopStateEvent) {
+      const s = e.state as { g2bContracts?: boolean; f: Filters; applied: Filters; page: number } | null;
+      if (!s?.g2bContracts) return;
+      setF(s.f);
+      setApplied(s.applied);
+      setPage(s.page);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
   const queryString = useCallback(
     (x: Filters, pg: number, extra: Record<string, string> = {}) => {
       const { from, to } = periodRange(x.period, x);
@@ -101,6 +120,12 @@ export default function ContractsApp({ authEnabled }: { authEnabled: boolean }) 
     setF(next);
     setApplied(next);
     setPage(1);
+    window.history.pushState({ g2bContracts: true, f: next, applied: next, page: 1 }, "");
+  }
+
+  function gotoPage(p: number) {
+    setPage(p);
+    window.history.pushState({ g2bContracts: true, f, applied, page: p }, "");
   }
 
   async function exportXlsx() {
@@ -170,6 +195,12 @@ export default function ContractsApp({ authEnabled }: { authEnabled: boolean }) 
       </header>
       <main className="wrap">
         <p className="intro">서울(본청·25개 구), 성남, 수원, 안동, 문경의 수의계약을 모아 보여 줍니다. 매주 월요일 새벽에 최근 2주를 다시 받아 갱신합니다.</p>
+        <p className="small muted" style={{ margin: "0 0 14px" }}>
+          데이터 수집 현황:{" "}
+          {(data?.sources ?? []).length
+            ? data!.sources.map((s) => `${SOURCE_LABEL[s.source] ?? s.source} ${s.last_day ?? "-"}까지 (${s.last_update ?? "-"} 수집)`).join(" · ")
+            : "불러오는 중…"}
+        </p>
 
         <section className="panel filters" aria-label="검색 조건">
           <div className="filter-row">
@@ -338,13 +369,13 @@ export default function ContractsApp({ authEnabled }: { authEnabled: boolean }) 
           </div>
           {pages > 1 && (
             <div className="pager">
-              <button type="button" className="btn" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              <button type="button" className="btn" disabled={page <= 1} onClick={() => gotoPage(page - 1)}>
                 이전
               </button>
               <span className="small">
                 {page.toLocaleString()} / {pages.toLocaleString()} 쪽
               </span>
-              <button type="button" className="btn" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+              <button type="button" className="btn" disabled={page >= pages} onClick={() => gotoPage(page + 1)}>
                 다음
               </button>
             </div>
