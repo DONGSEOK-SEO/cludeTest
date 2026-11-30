@@ -1,4 +1,4 @@
-// 디딤돌 R&D 선정기업 조회 (DB에서 읽음): /api/didimdol?year=2025&q=드론&track=...&page=1
+// 디딤돌 R&D 선정기업 조회 (DB에서 읽음): /api/didimdol?year=2025&q=드론&page=1
 // export=1 이면 엑셀용으로 최대 2만 건을 돌려준다.
 import { NextResponse, type NextRequest } from "next/server";
 import { dbConfigured } from "@/lib/server/db";

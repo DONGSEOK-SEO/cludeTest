@@ -4,13 +4,13 @@ import { q } from "../db";
 import type { NtisProject } from "./ntis";
 
 const COLS = [
-  "project_number", "title", "company", "manager", "budget_project", "bigproject_title", "track",
+  "project_number", "title", "company", "manager", "budget_project", "bigproject_title",
   "ministry", "manage_agency", "project_year", "period_start", "period_end", "government_funds", "total_funds", "teaser",
 ] as const;
 
 function row(r: NtisProject): unknown[] {
   return [
-    r.projectNumber, r.title, r.company, r.manager, r.budgetProject, r.bigprojectTitle, r.track,
+    r.projectNumber, r.title, r.company, r.manager, r.budgetProject, r.bigprojectTitle,
     r.ministry, r.manageAgency, r.projectYear, r.periodStart, r.periodEnd, r.governmentFunds, r.totalFunds, r.teaser,
   ];
 }
@@ -34,7 +34,7 @@ export async function upsertProjects(items: NtisProject[]): Promise<number> {
       `INSERT INTO didimdol_projects (${COLS.join(",")}) VALUES ${values.join(",")}
        ON CONFLICT (project_number) DO UPDATE SET
          title = EXCLUDED.title, company = EXCLUDED.company, manager = EXCLUDED.manager,
-         budget_project = EXCLUDED.budget_project, bigproject_title = EXCLUDED.bigproject_title, track = EXCLUDED.track,
+         budget_project = EXCLUDED.budget_project, bigproject_title = EXCLUDED.bigproject_title,
          ministry = EXCLUDED.ministry, manage_agency = EXCLUDED.manage_agency, project_year = EXCLUDED.project_year,
          period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end,
          government_funds = EXCLUDED.government_funds, total_funds = EXCLUDED.total_funds, teaser = EXCLUDED.teaser,

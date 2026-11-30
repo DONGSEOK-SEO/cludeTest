@@ -10,7 +10,6 @@ import SiteNav from "./SiteNav";
 
 interface Filters {
   year: string;
-  track: string;
   q: string;
   sort: "year" | "funds";
 }
@@ -19,7 +18,7 @@ const num = (v: string | number | null) => (v == null || v === "" ? null : Numbe
 
 export default function DidimdolApp({ authEnabled, isDev = false }: { authEnabled: boolean; isDev?: boolean }) {
   const router = useRouter();
-  const [f, setF] = useState<Filters>({ year: "", track: "", q: "", sort: "year" });
+  const [f, setF] = useState<Filters>({ year: "", q: "", sort: "year" });
   const [applied, setApplied] = useState(f);
   const [page, setPage] = useState(1);
   const [data, setData] = useState<DidimdolListResult | null>(null);
@@ -57,7 +56,6 @@ export default function DidimdolApp({ authEnabled, isDev = false }: { authEnable
     const p = new URLSearchParams({ page: String(pg), sort: x.sort, ...extra });
     const set = (k: string, v: string) => v && p.set(k, v);
     set("year", x.year);
-    set("track", x.track);
     set("q", x.q.trim());
     return p.toString();
   }, []);
@@ -96,7 +94,6 @@ export default function DidimdolApp({ authEnabled, isDev = false }: { authEnable
         `didimdol-rnd-${applied.year || "all"}.xlsx`,
         [
           { header: "기준년도", width: 8, value: (d: DidimdolItem) => d.project_year },
-          { header: "구분", width: 8, value: (d) => d.track },
           { header: "내역사업명(원문)", width: 40, value: (d) => d.bigproject_title },
           { header: "과제명", width: 50, value: (d) => d.title },
           { header: "선정기업(과제수행기관)", width: 26, value: (d) => d.company },
@@ -172,19 +169,6 @@ export default function DidimdolApp({ authEnabled, isDev = false }: { authEnable
               </button>
             ))}
           </div>
-          {(data?.tracks.length ?? 0) > 1 && (
-            <div className="filter-row">
-              <span className="label">구분</span>
-              <select className="select" value={applied.track} onChange={(e) => apply({ track: e.target.value })} aria-label="구분(첫걸음/도약)">
-                <option value="">전체</option>
-                {(data?.tracks ?? []).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
           <div className="filter-row">
             <span className="label">검색</span>
             <input
@@ -210,7 +194,6 @@ export default function DidimdolApp({ authEnabled, isDev = false }: { authEnable
         <section className="panel">
           <p className="small muted" style={{ margin: "0 0 10px" }}>
             {applied.year ? `${applied.year}년` : "전체 연도"}
-            {applied.track ? ` · ${applied.track}` : ""}
             {loading && " · 불러오는 중…"}
           </p>
           <div className="cards">

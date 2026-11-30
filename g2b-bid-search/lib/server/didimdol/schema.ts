@@ -12,7 +12,7 @@ export async function ensureSchema() {
       manager           TEXT,                   -- 연구책임자
       budget_project    TEXT,                    -- 사업명(프로그램명). 예: 창업성장기술개발
       bigproject_title  TEXT,                    -- 내역사업명 원문(공고 제목 그대로라 연도·차수마다 문구가 다름)
-      track             TEXT,                    -- bigproject_title에서 뽑은 단순 구분: 첫걸음 / 도약 / 기타
+      track             TEXT,                    -- (쓰지 않음) 예전 첫걸음/기타 구분. 구분이 부정확해 2026-11-30 화면·수집에서 뺌
       ministry          TEXT,                    -- 사업부처명
       manage_agency     TEXT,                    -- 전문기관(TIPA 등)
       project_year      INT,                      -- 기준년도

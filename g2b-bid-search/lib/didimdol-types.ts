@@ -3,7 +3,6 @@
 export interface DidimdolQuery {
   year: string; // 기준년도, 빈 값이면 전체
   q: string; // 과제명·기업명·연구책임자 검색
-  track: string; // 내역사업명(첫걸음/도약 등), 빈 값이면 전체
   sort: "year" | "funds";
   page: number;
 }
@@ -16,7 +15,6 @@ export interface DidimdolItem {
   manager: string | null;
   budget_project: string | null;
   bigproject_title: string | null;
-  track: string | null;
   ministry: string | null;
   manage_agency: string | null;
   project_year: number | null;
@@ -33,7 +31,6 @@ export interface DidimdolListResult {
   page: number;
   size: number;
   companyCount: number;
-  tracks: string[];
   years: number[];
   companies: { company: string; n: number; totalFunds: number }[];
   lastCollect: { finished_at: string | null; total_hits: number | null; ok: boolean | null } | null;

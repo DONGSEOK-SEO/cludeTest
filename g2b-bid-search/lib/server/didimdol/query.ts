@@ -11,7 +11,6 @@ export function parseQuery(p: URLSearchParams): DidimdolQuery {
   return {
     year: /^\d{4}$/.test(s("year")) ? s("year") : "",
     q: s("q").slice(0, 100),
-    track: s("track").slice(0, 60),
     sort: s("sort") === "funds" ? "funds" : "year",
     page: Math.max(1, Number.isFinite(n) && n > 0 ? Math.floor(n) : 1),
   };
@@ -25,7 +24,6 @@ function where(f: DidimdolQuery) {
     cond.push(sql.replace("?", `$${params.length}`));
   };
   if (f.year) add("project_year = ?", Number(f.year));
-  if (f.track) add("track = ?", f.track);
   if (f.q) {
     params.push(`%${f.q.replace(/[%_\\]/g, "\\$&")}%`);
     const i = params.length;
@@ -34,20 +32,19 @@ function where(f: DidimdolQuery) {
   return { sql: cond.length ? cond.join(" AND ") : "TRUE", params };
 }
 
-const COLS = `id, project_number, title, company, manager, budget_project, bigproject_title, track, ministry, manage_agency,
+const COLS = `id, project_number, title, company, manager, budget_project, bigproject_title, ministry, manage_agency,
   project_year, to_char(period_start,'YYYY-MM-DD') AS period_start, to_char(period_end,'YYYY-MM-DD') AS period_end,
   government_funds, total_funds, teaser`;
 
 export async function listDidimdol(f: DidimdolQuery, size = 50): Promise<DidimdolListResult> {
   const w = where(f);
   const order = f.sort === "funds" ? "government_funds DESC NULLS LAST, project_year DESC" : "project_year DESC, id DESC";
-  const [rows, [agg], tracks, years, companies, lastRun] = await Promise.all([
+  const [rows, [agg], years, companies, lastRun] = await Promise.all([
     q(`SELECT ${COLS} FROM didimdol_projects WHERE ${w.sql} ORDER BY ${order} LIMIT ${size} OFFSET ${(f.page - 1) * size}`, w.params),
     q<{ n: string; companies: string }>(
       `SELECT count(*) AS n, count(DISTINCT company) AS companies FROM didimdol_projects WHERE ${w.sql}`,
       w.params,
     ),
-    q<{ track: string }>(`SELECT DISTINCT track FROM didimdol_projects WHERE track IS NOT NULL ORDER BY track`),
     q<{ project_year: number }>(`SELECT DISTINCT project_year FROM didimdol_projects WHERE project_year IS NOT NULL ORDER BY project_year DESC`),
     q<{ company: string; n: string; total: string | null }>(
       `SELECT company, count(*)::int AS n, coalesce(sum(government_funds),0)::bigint AS total
@@ -65,7 +62,6 @@ export async function listDidimdol(f: DidimdolQuery, size = 50): Promise<Didimdo
     page: f.page,
     size,
     companyCount: Number(agg?.companies ?? 0),
-    tracks: tracks.map((t) => t.track),
     years: years.map((y) => y.project_year),
     companies: companies.map((c) => ({ company: c.company, n: Number(c.n), totalFunds: Number(c.total ?? 0) })),
     lastCollect: lastRun[0] ?? null,

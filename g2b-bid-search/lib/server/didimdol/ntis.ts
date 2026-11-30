@@ -44,7 +44,6 @@ export interface NtisProject {
   manager: string | null;
   budgetProject: string | null;
   bigprojectTitle: string | null;
-  track: string | null;
   ministry: string | null;
   manageAgency: string | null;
   projectYear: number | null;
@@ -53,14 +52,6 @@ export interface NtisProject {
   governmentFunds: number | null;
   totalFunds: number | null;
   teaser: string | null;
-}
-
-/** 내역사업명이 공고 제목 그대로 들어있어 연도·차수마다 문구가 제각각이다. 화면 필터는 첫걸음/도약만 단순 구분한다 */
-function classifyTrack(bigprojectTitle: string | null): string | null {
-  if (!bigprojectTitle) return null;
-  if (bigprojectTitle.includes("첫걸음")) return "첫걸음";
-  if (bigprojectTitle.includes("도약")) return "도약";
-  return "기타";
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -76,7 +67,6 @@ function toProject(hit: any): NtisProject | null {
     manager: stripHighlight(hit?.Manager?.Name),
     budgetProject: stripHighlight(hit?.BudgetProject?.Name),
     bigprojectTitle,
-    track: classifyTrack(bigprojectTitle),
     ministry: stripHighlight(hit?.Ministry?.Name),
     manageAgency: stripHighlight(hit?.ManageAgency?.Name),
     projectYear: num(hit?.ProjectYear),
