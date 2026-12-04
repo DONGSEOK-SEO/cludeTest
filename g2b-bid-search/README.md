@@ -56,6 +56,14 @@ NTIS 국가R&D 과제검색 오픈API에서 내역사업명에 "디딤돌"이 �
 - 바로 수집: `npm run collect:didimdol` (PC의 `.env.local`에 `NTIS_AUTH_KEY`, `DATABASE_URL`, poll 모드는 `CRON_SECRET`도 필요).
 - 이미 받은 과제는 갱신만 되므로 여러 번 수집해도 중복되지 않는다.
 
+### 사례 조사용 내보내기 (`scripts/research-export.ts`)
+
+빌드톡 사례 조사 에이전트(case-research)가 쓰는 CSV를 만든다. 사이트 화면과는 상관없다.
+
+- `npm run research:didimdol -- --out <파일.csv>`: DB의 디딤돌 선정 과제 전체 (`DATABASE_URL` 필요)
+- `npm run research:ntis -- --q "층간소음" --from 2020 --out <파일.csv>`: NTIS 국가R&D 과제 전체(모든 부처·사업)를 검색어로 끝까지 받음 (`NTIS_AUTH_KEY` 필요, NTIS에 등록한 PC에서만 됨). `--max`로 최대 건수(기본 3000)
+- 허용 항목(14개)만 담고, 인증키·DB 주소는 출력하지 않는다.
+
 ## API 제약과 대응
 
 - 입찰·낙찰 조회 기간은 **달력 날짜로 최대 7일**(넘으면 오류 07). 화면이 기간을 7일 구간으로 나눠 차례로 부르고 "2/5 구간 조회 중"처럼 진행 상황을 보여 줍니다.

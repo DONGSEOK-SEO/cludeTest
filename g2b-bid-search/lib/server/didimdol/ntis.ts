@@ -87,10 +87,22 @@ function teaserText(v: unknown): string | null {
 
 /** 내역사업명에 "디딤돌"이 들어간 국가R&D 과제를 한 구간(startPosition 기준) 가져온다 */
 export async function fetchProjects(startPosition: number, displayCount = 300): Promise<{ total: number; items: NtisProject[] }> {
+  return requestProjects({ searchField: "", addQuery: `PB05=${TRACK_QUERY}` }, startPosition, displayCount);
+}
+
+/** 검색어(query)로 국가R&D 과제 전체(모든 사업)를 한 구간 가져온다. 사례 조사용(scripts/research-export.ts) */
+export async function searchProjects(query: string, startPosition: number, displayCount = 300): Promise<{ total: number; items: NtisProject[] }> {
+  return requestProjects({ query, searchField: "" }, startPosition, displayCount);
+}
+
+async function requestProjects(
+  extra: Record<string, string>,
+  startPosition: number,
+  displayCount: number,
+): Promise<{ total: number; items: NtisProject[] }> {
   const p = new URLSearchParams({
     collection: "project",
-    searchField: "",
-    addQuery: `PB05=${TRACK_QUERY}`,
+    ...extra,
     displayCount: String(displayCount),
     startPosition: String(startPosition),
     apprvKey: authKey(),
