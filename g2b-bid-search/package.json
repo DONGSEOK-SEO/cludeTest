@@ -10,7 +10,8 @@
     "collect:didimdol": "tsx --conditions=react-server --env-file=.env.local scripts/collect-didimdol-local.ts",
     "collect:didimdol:poll": "tsx --conditions=react-server --env-file=.env.local scripts/collect-didimdol-local.ts --poll",
     "research:didimdol": "tsx --conditions=react-server --env-file=.env.local scripts/research-export.ts didimdol",
-    "research:ntis": "tsx --conditions=react-server --env-file=.env.local scripts/research-export.ts ntis"
+    "research:ntis": "tsx --conditions=react-server --env-file=.env.local scripts/research-export.ts ntis",
+    "collect:competitions": "tsx --conditions=react-server --env-file=.env.local scripts/collect-competitions-local.ts"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",

@@ -64,6 +64,22 @@ NTIS 국가R&D 과제검색 오픈API에서 내역사업명에 "디딤돌"이 �
 - `npm run research:ntis -- --q "층간소음" --from 2020 --out <파일.csv>`: NTIS 국가R&D 과제 전체(모든 부처·사업)를 검색어로 끝까지 받음 (`NTIS_AUTH_KEY` 필요, NTIS에 등록한 PC에서만 됨). `--max`로 최대 건수(기본 3000)
 - 허용 항목(14개)만 담고, 인증키·DB 주소는 출력하지 않는다.
 
+## 건축 설계공모 (`/competitions`)
+
+공공 건축 설계공모의 공모 정보·일정·심사위원·당선작을 DB(Postgres, 같은 DB)에 모아 보여 준다.
+
+- 출처
+  - **건축HUB(국토교통부 건축서비스산업 정보체계) "건축 설계공모 공고 및 결과"**: 공개 API가 없어 화면이 쓰는 요청을 그대로 보낸다(로그인 없이 열리는 정보만, 요청 사이 0.5초).
+    - 목록(진행중 전체·완료 결과 미등록·완료 결과 등록 탭)은 HTML에서 공고번호·차수·진행단계만 읽는다.
+    - 상세는 JSON 요청: 공고 정보(`idx-drm-designPbpInfo.do`), 일정(`idx-dpr-selectDesignPbpSchdlList.do`), 심사위원(`idx-jdp-designPbpJdgInfo.do`), 당선작(`idx-dpr-designPbpPrwinPdtList.do`). 화면의 `_csrf` 값을 `X-CSRF-TOKEN` 헤더로, `X-Requested-With`를 같이 보내야 한다.
+    - 심사위원은 건축HUB 고유번호(`judge_no`)로 묶어 "심사 이력"(이 DB 안의 심사 공모 수)을 센다.
+    - 담당 공무원 이름·연락처, 심사위원 사진·경력은 저장하지 않는다.
+  - **나라장터 공고**: 건축HUB "입찰정보"(나라장터 공고를 건축 업종만 모은 화면)에서 "설계공모"·"제안공모"로 찾고, 건축HUB에 같은 공모(공모명 비교, 공고일 60일 안쪽)가 없을 때만 따로 보여 준다(`dup_of`).
+    - 2026-12-07 비교: 건축HUB 진행중 39건 중 나라장터에도 있는 것은 5건, 나라장터에만 있는 설계공모도 있었다(교육청 공간재구조화, 공항공사 등).
+- 갱신: Vercel 예약 실행이 매일 06:40(한국시간, `/api/cron/competitions-daily`)에 돈다. 새 공모·진행단계가 바뀐 공모·3일 지난 진행중 공모의 상세를 다시 받고, 완료 목록은 이미 받은 것만 나오는 쪽에서 멈춘다. 240초가 지나면 남은 것은 다음 날 이어서 받는다.
+- 처음 채우기: `npm run collect:competitions` (이 PC에서 전체 목록을 끝까지, `.env.local`의 `DATABASE_URL` 필요) 또는 `POST /api/admin/competitions/collect`를 결과의 `remaining`이 0이 될 때까지 부른다(`Authorization: Bearer CRON_SECRET`).
+- 한계: 기관 홈페이지에만 올린 공모, 민간 공모는 없다. 건축HUB 화면 구조가 바뀌면 수집이 멈추므로 수집 기록(`competition_collect_runs`)의 `ok`·`listed`를 본다.
+
 ## API 제약과 대응
 
 - 입찰·낙찰 조회 기간은 **달력 날짜로 최대 7일**(넘으면 오류 07). 화면이 기간을 7일 구간으로 나눠 차례로 부르고 "2/5 구간 조회 중"처럼 진행 상황을 보여 줍니다.
