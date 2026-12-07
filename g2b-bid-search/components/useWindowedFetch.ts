@@ -23,7 +23,7 @@ export function useWindowedFetch<T>(endpoint: string, onWindowDone?: () => void)
   const ctrl = useRef<AbortController | null>(null);
 
   const run = useCallback(
-    async (code: string, from: string, to: string) => {
+    async (query: string, from: string, to: string) => {
       ctrl.current?.abort();
       const c = new AbortController();
       ctrl.current = c;
@@ -35,7 +35,7 @@ export function useWindowedFetch<T>(endpoint: string, onWindowDone?: () => void)
       try {
         // 최근 구간부터 불러 화면에 먼저 보이게 한다
         for (const [i, w] of [...windows].reverse().entries()) {
-          const r = await getJson<WindowResult<T>>(`${endpoint}?code=${code}&from=${w.from}&to=${w.to}`, c.signal);
+          const r = await getJson<WindowResult<T>>(`${endpoint}?${query}&from=${w.from}&to=${w.to}`, c.signal);
           items.push(...r.items);
           if (r.cached) cached++;
           if (!fetchedAt || r.fetchedAt < fetchedAt) fetchedAt = r.fetchedAt;

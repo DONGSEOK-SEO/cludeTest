@@ -1,6 +1,7 @@
-// 입찰공고: 업종코드 + 공고게시일 구간(최대 7일)으로 조회, 공고별 지역·면허 상세, 공고번호로 단건 조회
+// 입찰공고: 검색 조건(업종·공고명·기관·추정가격) + 공고게시일 구간(최대 7일)으로 조회, 공고별 지역·면허 상세, 공고번호로 단건 조회
 import "server-only";
 import { normDateTime, nowKst, todayKst } from "../dates";
+import { searchParams, type Search } from "../search";
 import type { Bid, BidDetail, NoticeInfo, WindowResult } from "../types";
 import { callAll, callPage, num, str } from "./g2b";
 import { cacheGet, cacheSet } from "./store";
@@ -40,18 +41,43 @@ function ttlFor(to: string) {
   return to >= todayKst() ? 3600 : 12 * 3600;
 }
 
-export async function getBidWindow(code: string, from: string, to: string): Promise<WindowResult<Bid>> {
-  const key = `bids:${code}:${from}:${to}`;
+/** 검색 조건을 API 요청값으로 (빈 값은 보내지 않음) */
+export function apiFilters(s: Search): Record<string, string> {
+  const p: Record<string, string> = {};
+  if (s.code) p.indstrytyCd = s.code;
+  if (s.name) p.bidNtceNm = s.name;
+  if (s.ntce) p.ntceInsttNm = s.ntce;
+  if (s.dmnd) p.dminsttNm = s.dmnd;
+  if (s.pmin) p.presmptPrceBgn = s.pmin;
+  if (s.pmax) p.presmptPrceEnd = s.pmax;
+  return p;
+}
+
+export async function getBidWindow(s: Search, from: string, to: string): Promise<WindowResult<Bid>> {
+  if (s.no) return getBidsByNo(s.no);
+  const key = `bids:${searchParams({ ...s, no: "" })}:${from}:${to}`;
   const hit = await cacheGet<WindowResult<Bid>>(key);
   if (hit) return { ...hit, cached: true };
   const raw = await callAll("bid", OP_SEARCH, {
     inqryDiv: "1",
     inqryBgnDt: `${from}0000`,
     inqryEndDt: `${to}2359`,
-    indstrytyCd: code,
+    ...apiFilters(s),
   });
   const result: WindowResult<Bid> = { items: raw.map(toBid), from, to, fetchedAt: nowKst(), cached: false };
   await cacheSet(key, result, ttlFor(to));
+  return result;
+}
+
+/** 공고번호로 찾기: 모든 차수(정정·취소 포함)를 받는다. 업무구분(용역·공사·물품)과 상관없이 나온다 */
+export async function getBidsByNo(no: string): Promise<WindowResult<Bid>> {
+  const key = `bids-no:${no}`;
+  const hit = await cacheGet<WindowResult<Bid>>(key);
+  if (hit) return { ...hit, cached: true };
+  const r = await callPage("bid", OP_LIST, { inqryDiv: "2", bidNtceNo: no, numOfRows: "100", pageNo: "1" });
+  const today = todayKst();
+  const result: WindowResult<Bid> = { items: r.items.map(toBid), from: today, to: today, fetchedAt: nowKst(), cached: false };
+  await cacheSet(key, result, 3600);
   return result;
 }
 

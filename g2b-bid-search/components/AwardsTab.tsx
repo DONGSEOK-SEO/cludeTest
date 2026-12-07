@@ -3,7 +3,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { addDays, dash, dateCount, splitWindows, todayKst } from "@/lib/dates";
 import { regionOf } from "@/lib/region";
-import type { Award, Industry, NoticeInfo } from "@/lib/types";
+import { searchFileTag, searchParams, type Search } from "@/lib/search";
+import type { Award, NoticeInfo } from "@/lib/types";
 import { Footer } from "./BidsTab";
 import { downloadXlsx } from "./exportXlsx";
 import { errorText, getJson, pct, shortWon, won } from "./format";
@@ -33,7 +34,7 @@ interface Company {
   avgRate: number | null;
 }
 
-export default function AwardsTab({ industry, onUsage }: { industry: Industry; onUsage: () => void }) {
+export default function AwardsTab({ search, label, onUsage }: { search: Search; label: string; onUsage: () => void }) {
   const today = todayKst();
   const [period, setPeriod] = useState<Period>("1m");
   const [custom, setCustom] = useState({ from: dash(addDays(today, -30)), to: dash(today) });
@@ -48,8 +49,8 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
   type Nav = { period: Period; custom: typeof custom; range: typeof range; company: string | null; region: string; q: string };
 
   useEffect(() => {
-    run(industry.cd, range.from, range.to);
-  }, [industry.cd, range, run]);
+    run(searchParams(search).toString(), range.from, range.to);
+  }, [search, range, run]);
 
   // 업체 클릭 등으로 조회 조건을 바꿀 때마다 브라우저 기록에 남겨서, 뒤로가기를 누르면
   // 탭을 벗어나는 게 아니라 그 전 조회 조건으로 돌아가게 한다. (최초 진입 상태를 앵커로 기록)
@@ -191,11 +192,11 @@ export default function AwardsTab({ industry, onUsage }: { industry: Industry; o
   const selectedCompany = company ? companies.find((c) => c.key === company) : null;
 
   function exportXlsx() {
-    const note = `${industry.cd} ${industry.nm} · 낙찰 결과 · 개찰일 ${dash(range.from)} ~ ${dash(range.to)}${
+    const note = `${label} · 낙찰 결과 · 개찰일 ${dash(range.from)} ~ ${dash(range.to)}${
       selectedCompany ? ` · 업체: ${selectedCompany.name}` : ""
     } · 출처: 조달청 나라장터 공공데이터 API`;
     downloadXlsx(
-      `g2b-awards-${industry.cd}-${range.from}-${range.to}.xlsx`,
+      `g2b-awards-${searchFileTag(search)}-${range.from}-${range.to}.xlsx`,
       [
         { header: "공고번호", width: 20, value: (a: Award) => `${a.no}-${a.ord}` },
         { header: "공고명", width: 50, value: (a) => a.name },

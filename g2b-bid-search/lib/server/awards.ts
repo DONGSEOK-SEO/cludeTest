@@ -1,7 +1,9 @@
-// 낙찰 결과: 업종코드 + 개찰일 구간(최대 7일)으로 조회
+// 낙찰 결과: 검색 조건(업종·공고명·기관·추정가격·공고번호) + 개찰일 구간(최대 7일)으로 조회
 import "server-only";
 import { addDays, normDateTime, nowKst, todayKst } from "../dates";
+import { searchParams, type Search } from "../search";
 import type { Award, WindowResult } from "../types";
+import { apiFilters } from "./bids";
 import { callAll, num, str } from "./g2b";
 import { cacheGet, cacheSet } from "./store";
 
@@ -43,15 +45,16 @@ function ttlFor(to: string) {
   return 30 * 24 * 3600;
 }
 
-export async function getAwardWindow(code: string, from: string, to: string): Promise<WindowResult<Award>> {
-  const key = `awards:${code}:${from}:${to}`;
+export async function getAwardWindow(s: Search, from: string, to: string): Promise<WindowResult<Award>> {
+  const key = `awards:${searchParams(s)}:${from}:${to}`;
   const hit = await cacheGet<WindowResult<Award>>(key);
   if (hit) return { ...hit, cached: true };
   const raw = await callAll("award", OP, {
     inqryDiv: "2",
     inqryBgnDt: `${from}0000`,
     inqryEndDt: `${to}2359`,
-    indstrytyCd: code,
+    ...apiFilters(s),
+    ...(s.no ? { bidNtceNo: s.no } : {}),
   });
   const seen = new Set<string>();
   const items: Award[] = [];

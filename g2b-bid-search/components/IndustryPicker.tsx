@@ -33,9 +33,20 @@ interface Props {
   favoritesPersistent: boolean;
   onToggleFavorite: (code: string, add: boolean) => Promise<void>;
   onSelect: (ind: Industry) => void;
+  /** 업종 선택 해제(업종 없이 공고명·기관명으로만 찾을 때) */
+  onClear?: () => void;
 }
 
-export default function IndustryPicker({ list, listError, selected, favorites, favoritesPersistent, onToggleFavorite, onSelect }: Props) {
+export default function IndustryPicker({
+  list,
+  listError,
+  selected,
+  favorites,
+  favoritesPersistent,
+  onToggleFavorite,
+  onSelect,
+  onClear,
+}: Props) {
   const items = useMemo(() => list?.items ?? [], [list]);
   const byCode = useMemo(() => new Map(items.map((i) => [i.cd, i])), [items]);
   const classes = useMemo(() => industryClasses(items), [items]);
@@ -257,6 +268,11 @@ export default function IndustryPicker({ list, listError, selected, favorites, f
             ) : (
               <button type="button" className="btn chip" disabled={favBusy} onClick={() => toggleFavorite(selected, true)}>
                 ☆ 자주 쓰는 업종에 추가
+              </button>
+            )}
+            {onClear && (
+              <button type="button" className="btn chip" onClick={onClear}>
+                × 업종 선택 해제
               </button>
             )}
           </div>

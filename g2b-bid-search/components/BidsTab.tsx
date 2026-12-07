@@ -1,28 +1,40 @@
 "use client";
-// 탭 1: 진행 중 공고 (최근 7·14·30일 게시 공고 중 마감 전)
+// 탭 1: 입찰공고 (최근 7일~6개월 게시 공고. 기본은 마감 전만, "마감·취소 포함"을 켜면 모두)
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { addDays, nowKst, todayKst } from "@/lib/dates";
 import { regionOf } from "@/lib/region";
-import type { Bid, BidDetail, Industry } from "@/lib/types";
+import { searchFileTag, searchParams, type Search } from "@/lib/search";
+import type { Bid, BidDetail } from "@/lib/types";
 import { downloadXlsx } from "./exportXlsx";
 import { errorText, getJson, isSoon, won } from "./format";
 import { RegionSelect, SearchInput, SortTh, textMatch, useSort } from "./table";
 import { useWindowedFetch } from "./useWindowedFetch";
 
-const DAY_OPTIONS = [7, 14, 30];
+const DAY_OPTIONS = [
+  { days: 7, label: "최근 7일" },
+  { days: 14, label: "14일" },
+  { days: 30, label: "1개월" },
+  { days: 91, label: "3개월" },
+  { days: 182, label: "6개월" },
+];
+const KINDS = ["등록공고", "변경공고", "재공고", "취소공고"];
+const isClosed = (b: Bid, now: string) => (b.closeDt || b.openDt) <= now;
 
-/** 같은 공고번호는 가장 최근 차수만 남기고, 마감 전이며 취소되지 않은 공고만 고른다 */
-export function openBids(all: Bid[], now: string) {
+/** 같은 공고번호는 가장 최근 차수만 남긴다. 기본은 마감 전이며 취소되지 않은 공고만, includeClosed면 마감·취소된 공고도 */
+export function openBids(all: Bid[], now: string, includeClosed = false) {
   const latest = new Map<string, Bid>();
   for (const b of all) {
     const cur = latest.get(b.no);
     if (!cur || b.ord > cur.ord) latest.set(b.no, b);
   }
-  return [...latest.values()].filter((b) => !b.kind.includes("취소") && (b.closeDt || b.openDt) > now);
+  const list = [...latest.values()];
+  return includeClosed ? list : list.filter((b) => !b.kind.includes("취소") && !isClosed(b, now));
 }
 
-export default function BidsTab({ industry, onUsage }: { industry: Industry; onUsage: () => void }) {
+export default function BidsTab({ search, label, onUsage }: { search: Search; label: string; onUsage: () => void }) {
   const [days, setDays] = useState(7);
+  const [includeClosed, setIncludeClosed] = useState(Boolean(search.no));
+  const [kind, setKind] = useState("");
   const { state, run } = useWindowedFetch<Bid>("/api/bids", onUsage);
   const [q, setQ] = useState("");
   const [region, setRegion] = useState("");
@@ -33,10 +45,12 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
     const today = todayKst();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setNow(nowKst());
-    run(industry.cd, addDays(today, -(days - 1)), today);
-  }, [industry.cd, days, run]);
+    // 공고번호 검색은 기간과 상관없이 한 번만 부른다
+    run(searchParams(search).toString(), search.no ? today : addDays(today, -(days - 1)), today);
+  }, [search, days, run]);
 
-  const open = useMemo(() => openBids(state.items, now), [state.items, now]);
+  const shown = useMemo(() => openBids(state.items, now, includeClosed), [state.items, now, includeClosed]);
+  const open = useMemo(() => (kind ? shown.filter((b) => b.kind === kind) : shown), [shown, kind]);
   const regions = useMemo(() => new Set(open.map((b) => regionOf(b.dminstt))), [open]);
   const filtered = useMemo(
     () => open.filter((b) => textMatch(q, b.name, b.ntceInstt, b.dminstt, b.no) && (!region || regionOf(b.dminstt) === region)),
@@ -62,7 +76,7 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
 
   function exportXlsx() {
     downloadXlsx(
-      `g2b-bids-${industry.cd}-${todayKst()}.xlsx`,
+      `g2b-bids-${searchFileTag(search)}-${todayKst()}.xlsx`,
       [
         { header: "공고번호", width: 20, value: (b: Bid) => `${b.no}-${b.ord}` },
         { header: "공고종류", width: 10, value: (b) => b.kind },
@@ -78,21 +92,43 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
         { header: "나라장터 링크", width: 40, value: (b) => b.url },
       ],
       sorted,
-      `${industry.cd} ${industry.nm} · 진행 중 공고 · 최근 ${days}일 게시 · 조회 ${now} · 출처: 조달청 나라장터 공공데이터 API`,
+      `${label} · 입찰공고 · ${search.no ? "공고번호 검색" : `최근 ${days}일 게시`}${includeClosed ? " · 마감·취소 포함" : " · 마감 전"}${
+        kind ? ` · ${kind}` : ""
+      } · 조회 ${now} · 출처: 조달청 나라장터 공공데이터 API`,
     );
   }
 
   return (
     <div>
       <div className="toolbar">
-        <div className="row" role="group" aria-label="공고 게시 기간">
-          {DAY_OPTIONS.map((d) => (
-            <button key={d} type="button" className={`btn seg${days === d ? " on" : ""}`} onClick={() => setDays(d)}>
-              최근 {d}일
-            </button>
+        {!search.no && (
+          <div className="row" role="group" aria-label="공고 게시 기간">
+            {DAY_OPTIONS.map((d) => (
+              <button
+                key={d.days}
+                type="button"
+                className={`btn seg${days === d.days ? " on" : ""}`}
+                onClick={() => setDays(d.days)}
+                title={d.days > 30 ? `7일씩 ${Math.ceil(d.days / 7)}번 나눠 부릅니다(오늘 API 호출 수가 늘어남)` : undefined}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        )}
+        <label className="small nowrap" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+          <input type="checkbox" checked={includeClosed} onChange={(e) => setIncludeClosed(e.target.checked)} />
+          마감·취소 포함
+        </label>
+        <select className="select" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="공고종류">
+          <option value="">공고종류 전체</option>
+          {KINDS.map((k) => (
+            <option key={k} value={k}>
+              {k}
+            </option>
           ))}
-        </div>
-        <SearchInput value={q} onChange={setQ} placeholder="공고명·기관명·공고번호 검색" />
+        </select>
+        <SearchInput value={q} onChange={setQ} placeholder="결과 안에서 찾기" />
         <RegionSelect value={region} onChange={setRegion} regions={regions} />
         <button type="button" className="btn" onClick={exportXlsx} disabled={!sorted.length}>
           엑셀 내려받기
@@ -111,8 +147,10 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
 
       {!state.loading && !state.error && (
         <p className="small muted" style={{ margin: "0 0 8px" }}>
-          최근 {days}일 게시된 공고 {state.items.length}건(차수·취소 포함) 중 <b>마감 전 {open.length}건</b>
-          {cancelled ? ` · 취소공고 ${cancelled}건 제외` : ""}
+          {search.no ? `공고번호 ${search.no}: ` : `최근 ${days}일 게시된 공고 `}
+          {state.items.length}건(차수·취소 포함) 중 <b>{includeClosed ? `최신 차수 ${open.length}건` : `마감 전 ${open.length}건`}</b>
+          {!includeClosed && cancelled ? ` · 취소공고 ${cancelled}건 제외` : ""}
+          {kind ? ` · ${kind}만` : ""}
           {filtered.length !== open.length ? ` · 검색 결과 ${filtered.length}건` : ""}
         </p>
       )}
@@ -157,6 +195,7 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
                     <td className="name">
                       {b.name}
                       {b.kind && b.kind !== "등록공고" && <span className="tag">{b.kind}</span>}
+                      {includeClosed && isClosed(b, now) && <span className="tag warn">마감</span>}
                     </td>
                     <td className="org">{b.ntceInstt}</td>
                     <td className="org">{b.dminstt}</td>
@@ -190,7 +229,13 @@ export default function BidsTab({ industry, onUsage }: { industry: Industry; onU
           </tbody>
         </table>
         {!state.loading && !state.error && sorted.length === 0 && (
-          <div className="empty">{open.length ? "검색 조건에 맞는 공고가 없습니다." : "마감 전인 공고가 없습니다."}</div>
+          <div className="empty">
+            {open.length
+              ? "검색 조건에 맞는 공고가 없습니다."
+              : includeClosed
+                ? "조건에 맞는 공고가 없습니다."
+                : "마감 전인 공고가 없습니다. '마감·취소 포함'을 켜면 마감된 공고도 보입니다."}
+          </div>
         )}
       </div>
       <Footer fetchedAt={state.fetchedAt} cached={state.cachedWindows} total={state.total} />
@@ -247,7 +292,10 @@ export function Footer({ fetchedAt, cached, total }: { fetchedAt: string; cached
         {fetchedAt && ` · 조회 시각 ${fetchedAt}`}
         {total > 0 && cached > 0 && ` · ${total}개 구간 중 ${cached}개는 저장된 결과 사용`}
       </div>
-      <div>업종 제한이 없는 공고(누구나 참가 가능)는 업종코드 검색에 나오지 않습니다. 나라장터 상세 페이지는 로그인이 필요합니다.</div>
+      <div>
+        용역 공고만 찾습니다(공고번호 검색은 공사·물품도 나옴). 업종 제한이 없는 공고(누구나 참가 가능)는 업종으로는 나오지 않으니 공고명·기관명으로 찾아
+        주세요. 나라장터 상세 페이지는 로그인이 필요합니다.
+      </div>
       <div>추정가격은 부가세 제외 금액입니다(공고문 금액은 보통 부가세 포함).</div>
     </div>
   );

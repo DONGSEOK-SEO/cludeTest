@@ -1,6 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
 import { dateCount, isYmd } from "../dates";
+import { hasCondition, readSearch, type Search } from "../search";
 import type { ApiErrorBody } from "../types";
 import { G2BError } from "./g2b";
 import { findIndustry } from "./industries";
@@ -16,11 +17,15 @@ export function fail(e: unknown) {
   );
 }
 
-/** 업종코드는 업종 목록에 있는 것만 받는다(자유 입력값으로 조회하지 않음) */
-export async function requireIndustry(code: string | null) {
-  if (!code || !/^\d{4}$/.test(code)) throw new G2BError("input", "업종을 목록에서 선택해 주세요.", 400);
-  if (!(await findIndustry(code))) throw new G2BError("input", `업종 목록에 없는 코드입니다: ${code}`, 400);
-  return code;
+/** 검색 조건: 업종코드는 업종 목록에 있는 것만(자유 입력값으로 조회하지 않음), 업종·공고명·기관·공고번호 중 하나는 있어야 한다 */
+export async function requireSearch(p: URLSearchParams): Promise<Search> {
+  const raw = (p.get("code") ?? "").trim();
+  if (raw && !/^\d{4}$/.test(raw)) throw new G2BError("input", "업종을 목록에서 선택해 주세요.", 400);
+  const s = readSearch(p);
+  if ((p.get("no") ?? "").trim() && !s.no) throw new G2BError("input", "공고번호 형식이 잘못됐습니다(예: R26BK01880689).", 400);
+  if (s.code && !(await findIndustry(s.code))) throw new G2BError("input", `업종 목록에 없는 코드입니다: ${s.code}`, 400);
+  if (!hasCondition(s)) throw new G2BError("input", "업종, 공고명, 기관명, 공고번호 중 하나는 입력해 주세요.", 400);
+  return s;
 }
 
 /** 조회 구간은 날짜 경계로 자른 최대 7일 */
