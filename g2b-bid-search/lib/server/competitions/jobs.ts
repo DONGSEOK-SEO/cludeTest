@@ -2,7 +2,7 @@
 // 1) 건축HUB 목록(진행중·완료)을 모두 읽어 새 공모와 진행단계가 바뀐 공모를 찾는다
 // 2) 상세(공고정보·일정·심사위원)와 당선작을 받는다. 실행 시간 제한(budgetMs)이 지나면 남은 것은 다음 실행으로 넘긴다
 // 3) 세움터 공공건축 설계공모 전체 목록(진행상태 4가지)을 받는다
-// 4) 나라장터 공고: 건축HUB 입찰정보(건축 업종만) + 조달청 입찰공고 API(모든 용역)에서 "설계공모"·"제안공모"를 찾는다
+// 4) 나라장터 공고: 건축HUB 입찰정보(건축 업종만) + 조달청 입찰공고 API(모든 용역, 낙찰방법이 설계공모이거나 공고명이 설계공모인 공고)
 // 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
 import { createHash } from "node:crypto";
@@ -212,9 +212,11 @@ async function collectG2bHub(hub: HubClient, days: number) {
 }
 
 /**
- * 조달청 입찰공고 API(용역 전체)에서 공고명에 "설계공모"·"제안공모"가 들어간 공고.
- * 건축HUB 입찰정보는 건축 업종 공고만 보여 줘서, 다른 업종으로 낸 설계공모(교육청·공기업 등)가 빠진다.
- * 7일 구간마다 1회 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
+ * 조달청 입찰공고 API(용역 전체, 업종 제한과 상관없이)에서 건축물 설계공모를 찾는다.
+ * - 공고명에 "설계" 또는 "공모"가 들어간 용역을 받은 뒤
+ * - 낙찰방법이 설계공모(일반설계공모·제안설계공모)이거나, 공고명이 "설계공모"·"제안공모"인 공고만 남긴다.
+ * 건축HUB 입찰정보는 건축 업종 공고만 보여 주고, "○○ 건립 설계용역"처럼 공고명에 "공모"가 없는 설계공모도 많아서다.
+ * 7일 구간마다 키워드별로 몇 번씩 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
  */
 async function collectG2bApi(days: number) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
@@ -222,7 +224,7 @@ async function collectG2bApi(days: number) {
   const found = new Map<string, BpiItem>();
   let calls = 0;
   for (const w of splitWindows(addDays(today, -days), today)) {
-    for (const kw of ["설계공모", "제안공모"]) {
+    for (const kw of ["설계", "공모"]) {
       calls++;
       const raw = await callAll("bid", "getBidPblancListInfoServcPPSSrch02", {
         inqryDiv: "1",
@@ -232,7 +234,8 @@ async function collectG2bApi(days: number) {
       });
       for (const r of raw) {
         const title = str(r.bidNtceNm);
-        if (!IS_COMPETITION.test(title) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
+        const byMethod = /설계\s*공모/.test(str(r.sucsfbidMthdNm));
+        if (!(byMethod || IS_COMPETITION.test(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
         const it: BpiItem = {
           no: str(r.bidNtceNo),
           ord: str(r.bidNtceOrd) || "000",
