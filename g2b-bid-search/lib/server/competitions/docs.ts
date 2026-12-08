@@ -1,6 +1,7 @@
 // 나라장터 공고 첨부파일(공고문·지침서)에서 글자를 뽑는다. 외부 라이브러리 없이 hwpx(zip+XML)와 hwp(복합문서+zlib)를 읽는다.
 // 심사위원 명단이 공고문에 실린 설계공모가 많아서(스코어러도 이 방식), 나라장터에서만 나온 공모의 심사위원을 채우는 데 쓴다.
 import { inflateRawSync, inflateSync } from "node:zlib";
+import { USAGE } from "./eais";
 
 /* ---------------- zip (hwpx) ---------------- */
 
@@ -328,6 +329,15 @@ export interface DocInfo {
   announceDate?: string;
 }
 
+const compact = (v: string) => v.replace(/[\s·ㆍ]/g, "");
+const USAGE_NAMES = Object.values(USAGE).sort((a, b) => b.length - a.length);
+/** 주용도를 건축법 용도 이름(세움터와 같은 표기)으로: "제1종근린생활시설(공공업무시설)" → "제1종 근린생활시설". 못 맞추면 그대로 */
+export function normalizeUsage(v: string): string {
+  const c = compact(v);
+  const hit = USAGE_NAMES.find((n) => c.startsWith(compact(n)));
+  return hit ?? v;
+}
+
 /** "연면적" → 글자 사이 띄어쓰기를 허용하는 정규식("연 면 적"도 맞게) */
 const keyRe = (w: string) => new RegExp(w.split("").map((c) => c.replace(/[()[\]]/g, "\\$&")).join("\\s*"));
 
@@ -338,6 +348,8 @@ function* valuesOf(lines: string[], keys: string[]): Generator<string> {
     for (let i = 0; i < lines.length; i++) {
       const m = re.exec(lines[i]);
       if (!m) continue;
+      // "공동응모 협정서 제출기간", "질의 회신" 같은 다른 일정의 이름표는 건너뜀
+      if (/협정서|질의|회신|보완|공동\s*응모|실적|현장\s*설명/.test(lines[i].slice(Math.max(0, m.index - 15), m.index))) continue;
       let rest = lines[i].slice(m.index + m[0].length).replace(/^[\s:：|)\]○●▶-]*/, "");
       rest = rest.split(/\s○\s|\s-\s|\s※|\|/)[0].trim();
       if (rest && !/^\(?[가-힣]{1,4}\)?$/.test(rest)) yield rest.slice(0, 200);
@@ -345,7 +357,7 @@ function* valuesOf(lines: string[], keys: string[]): Generator<string> {
       if (rest.length <= 12 && !/\d/.test(rest)) {
         for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
           const t = lines[j].trim();
-          if (!t || /^\([가-힣]{1,4}\)$/.test(t)) continue;
+          if (!t || /^\([가-힣]{1,4}\)$/.test(t) || /^[-─━=_~·.\s]{4,}$/.test(t)) continue;
           const v = t.split(/\s○\s|\s※|\|/)[0].trim();
           if (v) yield v.slice(0, 200);
           break;
@@ -401,14 +413,15 @@ export function extractInfo(text: string): DocInfo {
   if (m) out.method = m;
   out.usage = first(lines, ["주용도", "주요용도", "건축용도", "주요시설"], (v) => {
     const t = v.replace(/^[:\s]+/, "").trim();
-    return t && t.length <= 40 && /[가-힣]/.test(t) && !/참조|따름|별첨/.test(t) ? t : null;
+    if (!t || t.length > 40 || !/[가-힣]/.test(t) || /^\(|참조|따름|별첨|평가|해당|경우|여부|합니다|입니다/.test(t)) return null;
+    return normalizeUsage(t);
   });
-  out.scaleM2 = first(lines, ["건축연면적", "연면적", "사업규모", "시설규모", "건축규모"], area);
+  out.scaleM2 = first(lines, ["건축연면적", "연면적", "사업규모", "시설규모", "건축규모"], (v) => (/이상|이하|미만|초과|내외/.test(v) ? null : area(v)));
   out.constructCost = first(lines, ["예정공사비", "추정공사비", "예정총공사비", "시설공사비", "총공사비"], money);
   out.designFee = first(lines, ["예정설계용역비", "예정설계비", "설계용역비", "예정용역금액", "설계비"], money);
   out.location = first(lines, ["대지위치", "부지위치", "사업위치", "현장위치"], (v) => {
     const t = v.trim();
-    return t && t.length <= 80 && /[가-힣]/.test(t) ? t : null;
+    return t.length >= 6 && t.length <= 80 && /[가-힣]+(?:시|군|구|도|읍|면|동|리|로|길)(?:\s|\d|$)/.test(t) && !/면적|위치$/.test(t) ? t : null;
   });
   const dated = (which: "first" | "last", withTime: boolean) => (v: string) => (/20\d{2}\s*[.\-/년]/.test(v.slice(0, 60)) ? dateIn(v, which, withTime) : null);
   out.regEnd = first(lines, ["참가등록마감일시", "참가등록마감", "참가신청(등록)", "참가신청", "참가등록", "응모신청"], dated("first", true));

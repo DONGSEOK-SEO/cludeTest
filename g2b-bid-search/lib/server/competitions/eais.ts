@@ -40,7 +40,7 @@ const ORG_TYPE: Record<string, string> = {
   "7": "지방공기업",
   "99": "기타",
 };
-const USAGE: Record<string, string> = {
+export const USAGE: Record<string, string> = {
   "1": "단독주택",
   "2": "공동주택",
   "3": "제1종 근린생활시설",
