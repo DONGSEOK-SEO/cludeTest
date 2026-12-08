@@ -248,16 +248,22 @@ function scan(lines: string[], from: number): DocJuror[] {
     const strict = !header;
     const hasName = cells.some((c) => nameOf(c, strict));
     // 예비 명단 머리("【예비위원 명단】", "□ 예비심사위원"). "(위원 5인, 예비 2인)" 같은 앞머리 줄은 아님
-    if (!hasName && line.length < 40 && (/^[\s【\[□■○◦●▣(<]*예비/.test(line) || (out.length > 0 && /예비/.test(line)))) reserveMode = true;
+    if (!hasName && line.length < 40 && (/^[\s【\[□■○◦●▣(<]*예비/.test(line) || (out.length > 0 && /예비/.test(line) && /명단|위원/.test(line)))) reserveMode = true;
     if (cells.length >= 2) {
       const k = cells.findIndex((c) => nameOf(c, strict));
       if (k < 0) continue;
       const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? null;
-      out.push({ name: nameOf(cells[k], strict)!, org, reserve: reserveMode || /^예비/.test(cells[0]) });
+      out.push({ name: nameOf(cells[k], strict)!, org, reserve: reserveMode || cells.some((c) => /예비/.test(c)) });
     } else {
       const n = nameOf(line, strict);
       if (!n) continue;
-      out.push({ name: n, org: orgOf(lines[i + 1]) ?? orgOf(lines[i - 1]), reserve: reserveMode });
+      // hwp는 칸이 한 줄씩: 이름 다음 한두 줄(소속·비고)에 "예비"가 있으면 예비 위원
+      let rowReserve = false;
+      for (let k = 1; k <= 2 && i + k < lines.length; k++) {
+        if (nameOf(lines[i + k], strict)) break;
+        if (/예비/.test(lines[i + k])) rowReserve = true;
+      }
+      out.push({ name: n, org: orgOf(lines[i + 1]) ?? orgOf(lines[i - 1]), reserve: reserveMode || rowReserve });
     }
   }
   return out;
@@ -265,17 +271,23 @@ function scan(lines: string[], from: number): DocJuror[] {
 
 /**
  * 공고문·지침서 글자에서 심사위원 명단을 찾는다.
- * "심사위원 … 명단", "□ 심사위원" 같은 줄 뒤 70줄 안을 보고, 이름이 3명 이상 나온 구간 중 가장 많은 것을 쓴다.
+ * "심사위원 … 명단", "□ 심사위원" 같은 줄 뒤 70줄 안을 보고, 소속이 붙은 이름이 3명 이상(절반 이상) 나온 구간 중 가장 많은 것을 쓴다.
  * 이름은 흔한 성씨로 시작하는 2~4글자 한글 칸, 소속은 같은 행(또는 hwp는 앞뒤 줄)의 기관 같은 칸.
  */
 export function extractJurors(text: string): DocJuror[] {
   const lines = text.split(/\r?\n/);
   let best: DocJuror[] = [];
+  let bestScore = 0;
   for (let i = 0; i < lines.length; i++) {
     if (!/심사\s*위원/.test(lines[i]) || !/명단|□|■|◦|○/.test(lines[i])) continue;
     const got = scan(lines, i);
     const uniq = [...new Map(got.map((j) => [j.name, j])).values()];
-    if (uniq.length >= 3 && uniq.length > best.length) best = uniq;
+    // 진짜 명단은 거의 모두 소속이 있다. 신청서 서식(전화번호·소재지 …)을 명단으로 잘못 읽지 않도록 소속 있는 사람 수로 고른다
+    const score = uniq.filter((j) => j.org).length;
+    if (score >= 3 && score >= uniq.length / 2 && score > bestScore) {
+      best = uniq;
+      bestScore = score;
+    }
   }
   return best;
 }
