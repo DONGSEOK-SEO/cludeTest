@@ -197,3 +197,85 @@ export function docText(name: string, buf: Buffer): string | null {
   if (/\.hwp$/i.test(name) || buf.readUInt32LE(0) === 0xe011cfd0) return hwpText(buf);
   return null;
 }
+
+/* ---------------- 심사위원 명단 읽기 ---------------- */
+
+export interface DocJuror {
+  name: string;
+  org: string | null;
+  reserve: boolean;
+}
+
+const SURNAMES = new Set(
+  "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉사부가복태목형피두감음빈동온호범좌팽승간상갈시".split(""),
+);
+const NOT_NAME = new Set(
+  "구분 성명 소속 비고 분야 연번 순번 예비 위원 위원장 내용 일정 기타 소계 합계 직위 직책 교수 대표 소장 건축사 공무원 성별 구조 조경 계획 도시 설비 전기 토목 소방 기계 실내 전문 전문가 건축계획 건축설계 시공 주소 연락처 이름 성함 공개 명단 심사 심사위원 기술 운영 간사 발주처 발주기관 민간 내부 외부 학계 업계 공공 부교수 정교수 조교수 대학원 이사 원장 회장 실장 부장 과장 팀장 국장 차장 주무관 사무관 서기관 상임 비상임 당연직 위촉직 금지 제출 접수 신청 결과 발표 전원 과반 결원 대체 순서 가나다 위촉 확정 구성 해당 기피 회피 제척 평가 투표 공모 공모안 참가 응모".split(" "),
+);
+const ORG_RE = /대학|건축|사무소|청$|시$|도$|군$|구청|공사$|공단|연구|ENG|엔지니어링|㈜|\(주\)|\(유\)|\(사\)|학과|학부|센터|협회|재단|디자인|주식회사|청사|위원회|국$|과$|부$|원$|소$|처$|실$/;
+const STOP_RE = /기술\s*검토\s*위원|기술\s*위원|운영\s*위원|간사|\[별표|별표\s*\d|평가\s*주안|심사\s*기준|붙임\s*\d/;
+
+const FIELD_RE = /^(?:건축|구조|조경|도시|설비|전기|토목|소방|기계|실내|인테리어|환경|교통|건축계획|건축설계|건축구조|건축시공|도시계획|도시설계|조경설계|전문분야|분야)$/;
+
+/** 이름 칸인가. 표 머리에 "성명"이 보였으면 드문 성씨도 받는다(strict=false) */
+function nameOf(cell: string, strict = true): string | null {
+  const c = cell.trim();
+  if (!/^[가-힣](?:\s?[가-힣]){1,3}$/.test(c)) return null;
+  const n = c.replace(/\s/g, "");
+  if (n.length < 2 || n.length > 4 || NOT_NAME.has(n) || FIELD_RE.test(n) || ORG_RE.test(n)) return null;
+  if (strict && !SURNAMES.has(n[0])) return null;
+  return n;
+}
+const orgOf = (cell: string | undefined) => {
+  const c = (cell ?? "").trim();
+  return c && c.length <= 60 && !FIELD_RE.test(c) && !nameOf(c, false) && ORG_RE.test(c) ? c : null;
+};
+
+/** 한 구간(심사위원 낱말 뒤 최대 70줄)에서 이름을 모은다 */
+function scan(lines: string[], from: number): DocJuror[] {
+  const out: DocJuror[] = [];
+  let reserveMode = false;
+  let header = false; // "성명" 머리를 봤는가
+  for (let i = from; i < Math.min(lines.length, from + 70); i++) {
+    const line = lines[i].trim();
+    if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line))) break;
+    if (!line) continue;
+    const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
+    if (cells.some((c) => /^성\s*명$|^성\s*함$|^이\s*름$/.test(c))) {
+      header = true;
+      continue;
+    }
+    const strict = !header;
+    const hasName = cells.some((c) => nameOf(c, strict));
+    // 예비 명단 머리("【예비위원 명단】", "□ 예비심사위원"). "(위원 5인, 예비 2인)" 같은 앞머리 줄은 아님
+    if (!hasName && line.length < 40 && (/^[\s【\[□■○◦●▣(<]*예비/.test(line) || (out.length > 0 && /예비/.test(line)))) reserveMode = true;
+    if (cells.length >= 2) {
+      const k = cells.findIndex((c) => nameOf(c, strict));
+      if (k < 0) continue;
+      const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? null;
+      out.push({ name: nameOf(cells[k], strict)!, org, reserve: reserveMode || /^예비/.test(cells[0]) });
+    } else {
+      const n = nameOf(line, strict);
+      if (!n) continue;
+      out.push({ name: n, org: orgOf(lines[i + 1]) ?? orgOf(lines[i - 1]), reserve: reserveMode });
+    }
+  }
+  return out;
+}
+
+/**
+ * 공고문·지침서 글자에서 심사위원 명단을 찾는다.
+ * "심사위원 … 명단", "□ 심사위원" 같은 줄 뒤 70줄 안을 보고, 이름이 3명 이상 나온 구간 중 가장 많은 것을 쓴다.
+ * 이름은 흔한 성씨로 시작하는 2~4글자 한글 칸, 소속은 같은 행(또는 hwp는 앞뒤 줄)의 기관 같은 칸.
+ */
+export function extractJurors(text: string): DocJuror[] {
+  const lines = text.split(/\r?\n/);
+  let best: DocJuror[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/심사\s*위원/.test(lines[i]) || !/명단|□|■|◦|○/.test(lines[i])) continue;
+    const got = scan(lines, i);
+    const uniq = [...new Map(got.map((j) => [j.name, j])).values()];
+    if (uniq.length >= 3 && uniq.length > best.length) best = uniq;
+  }
+  return best;
+}

@@ -43,6 +43,7 @@ export async function ensureSchema() {
     )`);
   // 나중에 더한 열 (이미 만든 테이블에도 붙인다)
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT`); // 발주기관 공고 원문(세움터가 주는 기관 게시물 주소)
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS files JSONB`); // 나라장터 공고 첨부파일 [{name, url}] (심사위원 명단 읽기용)
   await q(`CREATE INDEX IF NOT EXISTS competitions_notice ON competitions (notice_date DESC)`);
   await q(`CREATE INDEX IF NOT EXISTS competitions_status ON competitions (status, notice_date DESC)`);
   await q(`
