@@ -122,7 +122,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
           { header: "규모(㎡)", width: 10, value: (d) => num(d.scale_m2), format: "#,##0.00" },
           { header: "위치", width: 30, value: (d) => d.location },
           { header: "총사업비(원)", width: 16, value: (d) => num(d.total_cost) },
-          { header: "예정공사비·추정가격(원)", width: 18, value: (d) => num(d.construct_cost) },
+          { header: "예정공사비(원)", width: 16, value: (d) => num(d.construct_cost) },
           { header: "예정설계비(원)", width: 16, value: (d) => num(d.design_fee) },
           { header: "참가등록 마감", width: 16, value: (d) => d.reg_end },
           { header: "공모안 제출 마감", width: 16, value: (d) => d.submit_end },
@@ -466,7 +466,7 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
         <dd>
           {[
             num(it.total_cost) ? `총사업비 ${won(num(it.total_cost))}원` : "",
-            num(it.construct_cost) ? `${it.source === "g2b" ? "추정가격" : "예정공사비"} ${won(num(it.construct_cost))}원` : "",
+            num(it.construct_cost) ? `예정공사비 ${won(num(it.construct_cost))}원` : "",
             num(it.design_fee) ? `예정설계비 ${won(num(it.design_fee))}원` : "",
           ]
             .filter(Boolean)
@@ -584,7 +584,7 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
       )}
       {it.source === "g2b" && (
         <div className="small muted">
-          나라장터 공고는 공고 목록 정보와, 첨부된 공고문·지침서에 실린 심사위원 명단만 있습니다(명단을 늦게 공개하는 공모는 비어 있을 수 있음). 일정은 원문 공고문에서 확인하세요.
+          나라장터 공고의 개요·일정·심사위원은 첨부된 공고문·지침서에서 자동으로 읽은 값입니다. 양식에 따라 빠지거나 틀릴 수 있으니 중요한 값은 원문 공고문에서 확인하세요(명단을 늦게 공개하는 공모는 비어 있을 수 있음).
         </div>
       )}
       {it.source === "eais" && (

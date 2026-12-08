@@ -6,7 +6,7 @@
 // 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
 import { createHash } from "node:crypto";
-import { docText, extractJurors } from "./docs";
+import { docText, extractInfo, extractJurors, type DocInfo } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
@@ -191,19 +191,23 @@ const SIDO_FULL: Record<string, string> = {
   제주: "제주특별자치도",
 };
 
-type G2bItem = BpiItem & { files?: { name: string; url: string }[] };
+type G2bItem = BpiItem & { files?: { name: string; url: string }[]; method?: string | null };
 
 async function upsertG2b(items: G2bItem[]) {
   if (!items.length) return;
   const todayIso = dash(todayKst());
   await q(
-    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, construct_cost, notice_at, notice_date, submit_end, status, files)
-     SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.post, t.post::date, t.close, t.status, t.files::jsonb
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[], $11::text[])
-            AS t(no, ord, title, org, loc, sido, price, post, close, status, files)
+    // 추정가격(presmptPrce)은 설계 용역의 값이라 설계비 칸에(공고문에서 읽은 부가세 포함 설계비가 있으면 그것을 둔다).
+    // 공고문을 읽은 행(detail_at)은 제출 마감·진행상태를 공고문 값으로 두고, 나라장터 목록 값으로 덮지 않는다
+    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, design_fee, method, notice_at, notice_date, submit_end, status, files)
+     SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.method, t.post, t.post::date, t.close, t.status, t.files::jsonb
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[])
+            AS t(no, ord, title, org, loc, sido, price, post, close, status, files, method)
      ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, org_name=COALESCE(EXCLUDED.org_name, competitions.org_name),
-       location=COALESCE(EXCLUDED.location, competitions.location), sido=COALESCE(EXCLUDED.sido, competitions.sido),
-       construct_cost=COALESCE(EXCLUDED.construct_cost, competitions.construct_cost), submit_end=EXCLUDED.submit_end, status=EXCLUDED.status,
+       location=COALESCE(competitions.location, EXCLUDED.location), sido=COALESCE(EXCLUDED.sido, competitions.sido),
+       design_fee=COALESCE(competitions.design_fee, EXCLUDED.design_fee), method=COALESCE(EXCLUDED.method, competitions.method),
+       submit_end=CASE WHEN competitions.detail_at IS NULL THEN EXCLUDED.submit_end ELSE COALESCE(competitions.submit_end, EXCLUDED.submit_end) END,
+       status=CASE WHEN competitions.detail_at IS NULL THEN EXCLUDED.status ELSE competitions.status END,
        files=COALESCE(EXCLUDED.files, competitions.files), fetched_at=now()`,
     [
       items.map((i) => i.no),
@@ -217,6 +221,7 @@ async function upsertG2b(items: G2bItem[]) {
       items.map((i) => i.closeDate),
       items.map((i) => (i.closeDate && i.closeDate.slice(0, 10) >= todayIso ? "ongoing" : "done")),
       items.map((i) => (i.files?.length ? JSON.stringify(i.files) : null)),
+      items.map((i) => i.method ?? null),
     ],
   );
   // 정정공고로 차수가 바뀌면 예전 차수 행은 지운다
@@ -281,8 +286,10 @@ async function collectG2bApi(days: number, deadline = Infinity) {
           const url = str(r[`ntceSpecDocUrl${k}`]);
           if (url) files.push({ name: str(r[`ntceSpecFileNm${k}`]) || `첨부파일 ${k}`, url });
         }
+        const mthd = str(r.sucsfbidMthdNm);
         const it: G2bItem = {
           files,
+          method: /제안\s*설계\s*공모/.test(mthd) ? "제안" : /일반\s*설계\s*공모/.test(mthd) ? "일반" : null,
           no: str(r.bidNtceNo),
           ord: str(r.bidNtceOrd) || "000",
           title,
@@ -313,38 +320,46 @@ async function download(url: string): Promise<Buffer | null> {
 }
 
 /**
- * 나라장터에서만 나온 설계공모의 심사위원: 첨부된 공고문·지침서(hwp·hwpx)에서 "심사위원 명단" 표를 읽는다.
- * 명단을 제출 마감일에 공개하는 공모도 있어서, 못 찾은 진행중 공모는 3일마다 다시 본다.
+ * 나라장터에서만 나온 설계공모의 상세: 첨부된 공고문·지침서(hwp·hwpx)를 읽어
+ * - 심사위원 명단(이름·소속·예비)
+ * - 공모 개요(방식·주용도·연면적·예정공사비·예정설계비·대지위치)와 일정(참가등록·제출 마감, 심사일, 결과 발표)
+ * 을 채운다. 명단을 제출 마감일에 공개하는 공모도 있어서, 명단을 못 찾은 진행중 공모는 3일마다 다시 본다.
  */
-async function collectG2bJurors(deadline: number) {
-  const rows = await q<{ id: string; files: { name: string; url: string }[] }>(
-    `SELECT c.id, c.files FROM competitions c
+async function collectG2bDocs(deadline: number) {
+  const rows = await q<{ id: string; files: { name: string; url: string }[]; has_jurors: boolean }>(
+    `SELECT c.id, c.files, EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id) AS has_jurors
+       FROM competitions c
       WHERE c.source='g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)
-        AND (c.detail_at IS NULL OR (c.status='ongoing' AND c.detail_at < now() - interval '3 days'))
+        AND (c.detail_at IS NULL OR (c.status='ongoing' AND c.detail_at < now() - interval '3 days'
+             AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)))
       ORDER BY c.notice_date DESC NULLS LAST LIMIT 200`,
   );
   let checked = 0;
   let filled = 0;
+  let withInfo = 0;
   let downloads = 0;
   const errors: string[] = [];
   for (const r of rows) {
     if (Date.now() > deadline) break;
-    // 심사 지침·명단 → 지침서 → 공고문 순으로, hwp·hwpx만
-    const rank = (n: string) => (/명단|심사/.test(n) ? 0 : /지침/.test(n) ? 1 : 2);
+    // 공고문(개요·일정이 모여 있음) → 지침서 → 심사 지침(명단) 순으로, hwp·hwpx만
+    const rank = (n: string) => (/공고/.test(n) ? 0 : /지침/.test(n) && !/심사/.test(n) ? 1 : 2);
     const cands = r.files.filter((f) => /\.hwpx?$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name)).sort((a, b) => rank(a.name) - rank(b.name));
     let jurors: ReturnType<typeof extractJurors> = [];
+    const info: DocInfo = {};
     for (const f of cands.slice(0, 4)) {
       if (Date.now() > deadline) break;
       try {
         downloads++;
         const buf = await download(f.url);
         const text = buf ? docText(f.name, buf) : null;
-        if (text) jurors = extractJurors(text);
+        if (!text) continue;
+        if (!jurors.length && !r.has_jurors) jurors = extractJurors(text);
+        // 먼저 읽은 파일(공고문)의 값이 우선
+        for (const [k, v] of Object.entries(extractInfo(text))) if ((info as Record<string, unknown>)[k] == null) (info as Record<string, unknown>)[k] = v;
       } catch (e) {
         errors.push(`${r.id} ${f.name}: ${(e as Error).message}`);
       }
-      if (jurors.length) break;
+      if ((jurors.length || r.has_jurors) && info.regEnd && info.submitEnd && info.usage && info.designFee) break;
     }
     if (jurors.length) {
       const idOf = await jurorIds(jurors.map((j) => j.name));
@@ -356,10 +371,34 @@ async function collectG2bJurors(deadline: number) {
       );
       filled++;
     }
-    await q(`UPDATE competitions SET detail_at = now() WHERE id = $1`, [r.id]);
+    if (Object.keys(info).length) withInfo++;
+    // 공고문 값이 있으면 그것을 쓰고(설계비·제출 마감은 나라장터 목록 값보다 공고문이 정확), 없으면 있던 값 그대로
+    await q(
+      `UPDATE competitions SET detail_at = now(),
+         method = COALESCE(method, $2), usage = COALESCE($3, usage), scale_m2 = COALESCE($4, scale_m2),
+         construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
+         reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
+         announce_date = COALESCE($11, announce_date),
+         status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
+                       WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
+       WHERE id = $1`,
+      [
+        r.id,
+        info.method ?? null,
+        info.usage ?? null,
+        info.scaleM2 ?? null,
+        info.constructCost ?? null,
+        info.designFee ?? null,
+        info.location ?? null,
+        info.regEnd ?? null,
+        info.submitEnd ?? null,
+        info.reviewDate ?? null,
+        info.announceDate ?? null,
+      ],
+    );
     checked++;
   }
-  return { checked, filled, downloads, queued: rows.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+  return { checked, jurorsFilled: filled, withInfo, downloads, queued: rows.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
 /** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
@@ -702,12 +741,13 @@ export async function runCollect({
     if (rereadG2bJurors) {
       // 명단 읽는 규칙을 고친 뒤 다시 읽을 때: 첨부에서 읽은 명단(나라장터 행)만 지우고 처음부터
       await q(`DELETE FROM competition_jurors j USING competitions c WHERE c.id = j.competition_id AND c.source = 'g2b'`);
-      await q(`UPDATE competitions SET detail_at = NULL WHERE source = 'g2b'`);
+      // 예전에 추정가격을 예정공사비 칸에 넣었던 것도 지우고 다시(설계비는 목록 값이 다음 수집에 다시 들어감)
+      await q(`UPDATE competitions SET detail_at = NULL, construct_cost = NULL WHERE source = 'g2b'`);
     }
-    g2b.jurors = await collectG2bJurors(started + budgetMs - 5_000);
+    g2b.docs = await collectG2bDocs(started + budgetMs - 5_000);
   } catch (e) {
     ok = false;
-    g2b.jurors = { error: (e as Error).message };
+    g2b.docs = { error: (e as Error).message };
   }
   summary.g2b = g2b;
   summary.calls = hub.calls;

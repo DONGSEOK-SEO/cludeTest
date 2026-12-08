@@ -312,3 +312,111 @@ export function extractJurors(text: string): DocJuror[] {
   }
   return best;
 }
+
+/* ---------------- 공모 개요·일정 읽기 ---------------- */
+
+export interface DocInfo {
+  method?: string;
+  usage?: string;
+  scaleM2?: number;
+  constructCost?: number;
+  designFee?: number;
+  location?: string;
+  regEnd?: string;
+  submitEnd?: string;
+  reviewDate?: string;
+  announceDate?: string;
+}
+
+/** "연면적" → 글자 사이 띄어쓰기를 허용하는 정규식("연 면 적"도 맞게) */
+const keyRe = (w: string) => new RegExp(w.split("").map((c) => c.replace(/[()[\]]/g, "\\$&")).join("\\s*"));
+
+/** 이름표 뒤의 값: 같은 줄(":" 또는 표 칸 "|" 뒤), 없으면 다음 줄(hwp 표). 같은 이름표가 여러 번 나오면 모두 */
+function* valuesOf(lines: string[], keys: string[]): Generator<string> {
+  for (const k of keys) {
+    const re = keyRe(k);
+    for (let i = 0; i < lines.length; i++) {
+      const m = re.exec(lines[i]);
+      if (!m) continue;
+      let rest = lines[i].slice(m.index + m[0].length).replace(/^[\s:：|)\]○●▶-]*/, "");
+      rest = rest.split(/\s○\s|\s-\s|\s※|\|/)[0].trim();
+      if (rest && !/^\(?[가-힣]{1,4}\)?$/.test(rest)) yield rest.slice(0, 200);
+      // 값이 없거나 짧은 꼬리("및 접수", "(건축)")뿐이면 다음 줄(hwp 표는 칸이 한 줄씩)
+      if (rest.length <= 12 && !/\d/.test(rest)) {
+        for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
+          const t = lines[j].trim();
+          if (!t || /^\([가-힣]{1,4}\)$/.test(t)) continue;
+          const v = t.split(/\s○\s|\s※|\|/)[0].trim();
+          if (v) yield v.slice(0, 200);
+          break;
+        }
+      }
+    }
+  }
+}
+
+function money(v: string): number | null {
+  const m = v.replace(/\\/g, "").match(/([\d,]+(?:\.\d+)?)\s*(억|백만|천)?\s*원/);
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, "")) * ({ 억: 1e8, 백만: 1e6, 천: 1e3 }[m[2] as "억"] ?? 1);
+  return Number.isFinite(n) && n >= 1e6 ? Math.round(n) : null;
+}
+function area(v: string): number | null {
+  const m = v.match(/([\d,]+(?:\.\d+)?)\s*(?:㎡|m2|m²|제곱미터)/);
+  const n = m ? Number(m[1].replace(/,/g, "")) : NaN;
+  return Number.isFinite(n) && n >= 10 ? n : null;
+}
+/** 값 안의 날짜들. which: 첫 날짜 또는 마지막 날짜. 시각이 있으면 붙인다 */
+function dateIn(v: string, which: "first" | "last", withTime: boolean): string | null {
+  const ds = [...v.matchAll(/(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/g)];
+  if (!ds.length) return null;
+  const d = which === "first" ? ds[0] : ds[ds.length - 1];
+  const day = `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}`;
+  if (!withTime) return day;
+  // 그 날짜 뒤(다음 날짜 전)의 마지막 시각: "09:00~17:00" → 17:00
+  const after = v.slice(d.index! + d[0].length).split(/20\d{2}\s*[.\-/년]/)[0];
+  const ts = [...after.matchAll(/(\d{1,2}):(\d{2})/g)];
+  const t = ts[ts.length - 1];
+  return t ? `${day} ${t[1].padStart(2, "0")}:${t[2]}` : day;
+}
+
+function first<T>(lines: string[], keys: string[], parse: (v: string) => T | null): T | undefined {
+  for (const v of valuesOf(lines, keys)) {
+    const r = parse(v);
+    if (r != null) return r;
+  }
+  return undefined;
+}
+
+/**
+ * 공고문·지침서에서 공모 개요(방식·주용도·연면적·공사비·설계비·위치)와 일정(참가등록·제출 마감, 심사일, 결과 발표)을 읽는다.
+ * 조달청 양식("마. 주용도 :", "참가등록 마감일시 :")과 지자체 표("항목 | 내용 |", hwp는 칸이 한 줄씩) 모두.
+ */
+export function extractInfo(text: string): DocInfo {
+  const lines = text.split(/\r?\n/);
+  const out: DocInfo = {};
+  const m =
+    first(lines, ["공모방식", "설계공모방식", "설계공모방법"], (v) => (/제안/.test(v) ? "제안" : /일반/.test(v) ? "일반" : null)) ??
+    (text.match(/본\s*설계\s*공모는\s*[‘'"「]?\s*(일반|제안)/)?.[1] as string | undefined);
+  if (m) out.method = m;
+  out.usage = first(lines, ["주용도", "주요용도", "건축용도", "주요시설"], (v) => {
+    const t = v.replace(/^[:\s]+/, "").trim();
+    return t && t.length <= 40 && /[가-힣]/.test(t) && !/참조|따름|별첨/.test(t) ? t : null;
+  });
+  out.scaleM2 = first(lines, ["건축연면적", "연면적", "사업규모", "시설규모", "건축규모"], area);
+  out.constructCost = first(lines, ["예정공사비", "추정공사비", "예정총공사비", "시설공사비", "총공사비"], money);
+  out.designFee = first(lines, ["예정설계용역비", "예정설계비", "설계용역비", "예정용역금액", "설계비"], money);
+  out.location = first(lines, ["대지위치", "부지위치", "사업위치", "현장위치"], (v) => {
+    const t = v.trim();
+    return t && t.length <= 80 && /[가-힣]/.test(t) ? t : null;
+  });
+  const dated = (which: "first" | "last", withTime: boolean) => (v: string) => (/20\d{2}\s*[.\-/년]/.test(v.slice(0, 60)) ? dateIn(v, which, withTime) : null);
+  out.regEnd = first(lines, ["참가등록마감일시", "참가등록마감", "참가신청(등록)", "참가신청", "참가등록", "응모신청"], dated("first", true));
+  out.submitEnd = first(lines, ["제출기간", "작품제출", "제안서제출", "공모안제출", "작품접수", "제출마감"], dated("last", true));
+  out.reviewDate = first(lines, ["심사일시", "발표및작품심사", "작품심사", "제안서발표심사", "심사일"], dated("first", false));
+  out.announceDate = first(lines, ["심사결과발표", "당선작발표", "입상작발표", "결과발표(예정)"], dated("first", false));
+  for (const k of Object.keys(out) as (keyof DocInfo)[]) if (out[k] == null) delete out[k];
+  // 설계비가 공사비보다 크면 잘못 읽은 것
+  if (out.designFee && out.constructCost && out.designFee >= out.constructCost) delete out.designFee;
+  return out;
+}

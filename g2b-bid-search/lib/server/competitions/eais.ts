@@ -145,7 +145,7 @@ export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem
     regEnd: eaisDate(r.regClosDt),
     submitEnd: eaisDate(r.pssrpSubmtClosDate) ?? eaisDate(r.pssrpSubmtClosDay),
     reviewDate: eaisDate(r.pssrpJdgmnStrtDate, false),
-    announceDate: eaisDate(r.winPrdctPresnatnDt),
+    announceDate: eaisDate(r.winPrdctPresnatnDate) ?? eaisDate(r.winPrdctPresnatnDt), // 실제 값은 …Date 에 옴
     intl: s(r.intrlPssrpYn) === "1",
     repbp: s(r.repblancYnCd) === "1",
     linkUrl: /^https?:\/\//i.test(link) ? link : null,
