@@ -177,17 +177,43 @@ export class EaisClient {
     }
   }
 
+  /**
+   * 세움터 보안장비는 쿠키 없는 첫 요청에 307(같은 주소)과 TMOSHCooKie 쿠키를 준다.
+   * fetch가 리다이렉트를 따라가면 그 쿠키를 붙이지 않아 307이 끝없이 반복되므로("redirect count exceeded"),
+   * 리다이렉트는 직접 따라가며 매번 쿠키를 붙인다. 307·308은 같은 방식·본문으로 다시 보낸다.
+   */
+  private async send(url: string, init: RequestInit): Promise<Response> {
+    let target = url;
+    let method = init.method ?? "GET";
+    let body = init.body;
+    for (let hop = 0; hop <= 5; hop++) {
+      const res = await fetch(target, {
+        ...init,
+        method,
+        body,
+        headers: { "User-Agent": UA, ...(this.cookie ? { Cookie: this.cookie } : {}), ...(init.headers ?? {}) },
+        redirect: "manual",
+        cache: "no-store",
+        signal: AbortSignal.timeout(60000),
+      });
+      this.calls++;
+      this.keep(res);
+      const loc = res.headers.get("location");
+      if (res.status < 300 || res.status >= 400 || !loc) return res;
+      await res.arrayBuffer().catch(() => undefined);
+      target = new URL(loc, target).toString();
+      if (res.status !== 307 && res.status !== 308) {
+        method = "GET";
+        body = undefined;
+      }
+    }
+    throw new Error("리다이렉트가 반복됩니다(보안장비 쿠키 처리 실패)");
+  }
+
   private async request(url: string, init: RequestInit = {}, attempts = 3): Promise<string> {
     for (let attempt = 0; ; attempt++) {
       try {
-        const res = await fetch(url, {
-          ...init,
-          headers: { "User-Agent": UA, ...(this.cookie ? { Cookie: this.cookie } : {}), ...(init.headers ?? {}) },
-          cache: "no-store",
-          signal: AbortSignal.timeout(60000),
-        });
-        this.calls++;
-        this.keep(res);
+        const res = await this.send(url, init);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return await res.text();
       } catch (e) {
