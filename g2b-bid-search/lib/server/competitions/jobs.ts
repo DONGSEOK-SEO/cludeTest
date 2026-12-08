@@ -2,7 +2,7 @@
 // 1) 건축HUB 목록(진행중·완료)을 모두 읽어 새 공모와 진행단계가 바뀐 공모를 찾는다
 // 2) 상세(공고정보·일정·심사위원)와 당선작을 받는다. 실행 시간 제한(budgetMs)이 지나면 남은 것은 다음 실행으로 넘긴다
 // 3) 세움터 공공건축 설계공모 전체 목록(진행상태 4가지)을 받는다
-// 4) 나라장터 공고: 건축HUB 입찰정보(건축 업종만) + 조달청 입찰공고 API(모든 용역)에서 "설계공모"·"제안공모"를 찾는다
+// 4) 나라장터 공고: 건축HUB 입찰정보(건축 업종만) + 조달청 입찰공고 API(모든 용역, 낙찰방법이 설계공모이거나 공고명이 설계공모인 공고)
 // 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
 import { createHash } from "node:crypto";
@@ -212,17 +212,26 @@ async function collectG2bHub(hub: HubClient, days: number) {
 }
 
 /**
- * 조달청 입찰공고 API(용역 전체)에서 공고명에 "설계공모"·"제안공모"가 들어간 공고.
- * 건축HUB 입찰정보는 건축 업종 공고만 보여 줘서, 다른 업종으로 낸 설계공모(교육청·공기업 등)가 빠진다.
- * 7일 구간마다 1회 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
+ * 조달청 입찰공고 API(용역 전체, 업종 제한과 상관없이)에서 건축물 설계공모를 찾는다.
+ * - 공고명에 "설계" 또는 "공모"가 들어간 용역을 받은 뒤
+ * - 낙찰방법이 설계공모(일반설계공모·제안설계공모)이거나, 공고명이 "설계공모"·"제안공모"인 공고만 남긴다.
+ * 건축HUB 입찰정보는 건축 업종 공고만 보여 주고, "○○ 건립 설계용역"처럼 공고명에 "공모"가 없는 설계공모도 많아서다.
+ * 7일 구간마다 키워드별로 몇 번씩 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
  */
-async function collectG2bApi(days: number) {
+async function collectG2bApi(days: number, deadline = Infinity) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
   const today = todayKst();
   const found = new Map<string, BpiItem>();
   let calls = 0;
-  for (const w of splitWindows(addDays(today, -days), today)) {
-    for (const kw of ["설계공모", "제안공모"]) {
+  let stopped = false;
+  // 최근 구간부터 받고 구간마다 바로 넣는다(시간이 모자라 끊겨도 받은 만큼은 남는다)
+  for (const w of splitWindows(addDays(today, -days), today).reverse()) {
+    if (Date.now() > deadline) {
+      stopped = true;
+      break;
+    }
+    const before = new Set(found.keys());
+    for (const kw of ["설계", "공모"]) {
       calls++;
       const raw = await callAll("bid", "getBidPblancListInfoServcPPSSrch02", {
         inqryDiv: "1",
@@ -232,7 +241,8 @@ async function collectG2bApi(days: number) {
       });
       for (const r of raw) {
         const title = str(r.bidNtceNm);
-        if (!IS_COMPETITION.test(title) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
+        const byMethod = /설계\s*공모/.test(str(r.sucsfbidMthdNm));
+        if (!(byMethod || IS_COMPETITION.test(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
         const it: BpiItem = {
           no: str(r.bidNtceNo),
           ord: str(r.bidNtceOrd) || "000",
@@ -248,10 +258,9 @@ async function collectG2bApi(days: number) {
         if (!cur || it.ord > cur.ord) found.set(it.no, it);
       }
     }
+    await upsertG2b([...found.values()].filter((it) => !before.has(it.no)));
   }
-  const items = [...found.values()];
-  await upsertG2b(items);
-  return { found: items.length, calls };
+  return { found: found.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
 }
 
 /** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
@@ -457,6 +466,7 @@ export async function runCollect({
   g2bDays = 90,
   g2bApiDays = 14,
   fullList = false,
+  skipHub = false,
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -474,6 +484,7 @@ export async function runCollect({
   // 뒤의 나라장터·중복 정리에 쓸 시간을 남긴다
   const hubBudget = budgetMs - 45_000;
   try {
+    if (skipHub) throw new Error("건축HUB 건너뜀(요청)");
     await hub.open();
     const stored = new Map(
       (
@@ -553,13 +564,14 @@ export async function runCollect({
     const remaining = detailQueue.length - details + Math.max(0, winnerQueue.length - winnerSets);
     summary.remaining = remaining;
   } catch (e) {
-    ok = false;
+    if (!skipHub) ok = false;
     summary.hubError = (e as Error).message;
   }
   const left = () => budgetMs - (Date.now() - started);
   // 나라장터 공고: 건축HUB 입찰정보(건축 업종) + 조달청 API(모든 용역)
   const g2b: Record<string, unknown> = {};
-  if (left() > 25_000) {
+  if (skipHub) g2b.hub = { skipped: "건축HUB 건너뜀" };
+  else if (left() > 25_000) {
     try {
       g2b.hub = await collectG2bHub(hub, g2bDays);
     } catch (e) {
@@ -568,7 +580,7 @@ export async function runCollect({
     }
   } else g2b.hub = { skipped: "시간 부족" };
   try {
-    g2b.api = await collectG2bApi(g2bApiDays);
+    g2b.api = await collectG2bApi(g2bApiDays, started + budgetMs - 15_000);
   } catch (e) {
     ok = false;
     g2b.api = { error: (e as Error).message };
