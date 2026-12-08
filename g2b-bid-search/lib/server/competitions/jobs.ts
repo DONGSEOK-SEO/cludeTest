@@ -742,7 +742,7 @@ export async function runCollect({
       // 명단 읽는 규칙을 고친 뒤 다시 읽을 때: 첨부에서 읽은 명단(나라장터 행)만 지우고 처음부터
       await q(`DELETE FROM competition_jurors j USING competitions c WHERE c.id = j.competition_id AND c.source = 'g2b'`);
       // 예전에 추정가격을 예정공사비 칸에 넣었던 것도 지우고 다시(설계비는 목록 값이 다음 수집에 다시 들어감)
-      await q(`UPDATE competitions SET detail_at = NULL, construct_cost = NULL WHERE source = 'g2b'`);
+      await q(`UPDATE competitions SET detail_at = NULL, construct_cost = NULL, usage = NULL, scale_m2 = NULL WHERE source = 'g2b'`);
     }
     g2b.docs = await collectG2bDocs(started + budgetMs - 5_000);
   } catch (e) {

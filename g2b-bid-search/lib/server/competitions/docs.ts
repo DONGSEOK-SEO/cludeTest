@@ -329,13 +329,20 @@ export interface DocInfo {
   announceDate?: string;
 }
 
-const compact = (v: string) => v.replace(/[\s·ㆍ]/g, "");
+const compact = (v: string) => v.replace(/[\s·ㆍ]|및/g, "");
 const USAGE_NAMES = Object.values(USAGE).sort((a, b) => b.length - a.length);
-/** 주용도를 건축법 용도 이름(세움터와 같은 표기)으로: "제1종근린생활시설(공공업무시설)" → "제1종 근린생활시설". 못 맞추면 그대로 */
-export function normalizeUsage(v: string): string {
-  const c = compact(v);
-  const hit = USAGE_NAMES.find((n) => c.startsWith(compact(n)));
-  return hit ?? v;
+/**
+ * 주용도를 건축법 용도 이름(세움터와 같은 표기)으로: "제1종근린생활시설(공공업무시설)" → "제1종 근린생활시설",
+ * "교육 및 연구시설" → "교육연구시설". 글 안에서 가장 먼저 나오는 용도 이름을 쓰고, 용도 이름이 없으면 null(표 머리글·설명문 등)
+ */
+export function normalizeUsage(v: string): string | null {
+  const c = compact(v).replace(/(^|[^종])근린생활시설/g, "$1제1종근린생활시설"); // "근린생활시설"만 적힌 경우
+  let best: { n: string; at: number } | null = null;
+  for (const n of USAGE_NAMES) {
+    const at = c.indexOf(compact(n));
+    if (at >= 0 && (!best || at < best.at)) best = { n, at };
+  }
+  return best?.n ?? null;
 }
 
 /** "연면적" → 글자 사이 띄어쓰기를 허용하는 정규식("연 면 적"도 맞게) */
@@ -358,6 +365,8 @@ function* valuesOf(lines: string[], keys: string[]): Generator<string> {
         for (let j = i + 1; j <= i + 3 && j < lines.length; j++) {
           const t = lines[j].trim();
           if (!t || /^\([가-힣]{1,4}\)$/.test(t) || /^[-─━=_~·.\s]{4,}$/.test(t)) continue;
+          // 다음 항목 이름표("바. 예정공사비 : …", "3. 일정")면 값이 아님
+          if (/^(?:[가-하]|\d{1,2})[.)]\s/.test(t) || /^[^:：\d]{1,12}[:：]/.test(t)) break;
           const v = t.split(/\s○\s|\s※|\|/)[0].trim();
           if (v) yield v.slice(0, 200);
           break;
@@ -413,7 +422,7 @@ export function extractInfo(text: string): DocInfo {
   if (m) out.method = m;
   out.usage = first(lines, ["주용도", "주요용도", "건축용도", "주요시설"], (v) => {
     const t = v.replace(/^[:\s]+/, "").trim();
-    if (!t || t.length > 40 || !/[가-힣]/.test(t) || /^\(|참조|따름|별첨|평가|해당|경우|여부|합니다|입니다/.test(t)) return null;
+    if (!t || t.length > 60 || /^\(|참조|따름|별첨|평가|해당|경우|여부|합니다|입니다|공사비|면적|원\s*\(/.test(t)) return null;
     return normalizeUsage(t);
   });
   out.scaleM2 = first(lines, ["건축연면적", "연면적", "사업규모", "시설규모", "건축규모"], (v) => (/이상|이하|미만|초과|내외/.test(v) ? null : area(v)));
