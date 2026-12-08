@@ -6,8 +6,8 @@ export async function ensureSchema() {
   await q(`
     CREATE TABLE IF NOT EXISTS competitions (
       id             BIGSERIAL PRIMARY KEY,
-      source         TEXT NOT NULL,          -- hub(건축HUB 설계공모) / g2b(나라장터 공고, 건축HUB에 없는 것)
-      pbp_no         TEXT NOT NULL,          -- 건축HUB 공고번호(D…) 또는 나라장터 공고번호(R…)
+      source         TEXT NOT NULL,          -- hub(건축HUB 설계공모) / eais(세움터 공공건축 설계공모) / g2b(나라장터 공고)
+      pbp_no         TEXT NOT NULL,          -- 건축HUB 공고번호(D…), 세움터 공고 일련번호, 나라장터 공고번호(R…)
       cycl           TEXT NOT NULL DEFAULT '1', -- 건축HUB 차수 / 나라장터 공고차수
       title          TEXT NOT NULL,
       method         TEXT,                   -- 공모방식: 일반/제안/2단계 …
@@ -35,12 +35,14 @@ export async function ensureSchema() {
       schedule       JSONB,                  -- [{name, date}]
       intl           BOOLEAN,
       repbp          BOOLEAN,
-      dup_of         BIGINT,                 -- 나라장터 행이 건축HUB 행과 같은 공모면 그 행 id (화면에서 제외)
+      dup_of         BIGINT,                 -- 다른 출처에 같은 공모가 있으면 그 행 id (화면에서 제외). 우선순위 건축HUB > 세움터 > 나라장터
       detail_at      TIMESTAMPTZ,            -- 상세(공고정보·일정·심사위원) 받은 시각
       winners_at     TIMESTAMPTZ,            -- 당선작 받은 시각
       fetched_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
       UNIQUE (source, pbp_no, cycl)
     )`);
+  // 나중에 더한 열 (이미 만든 테이블에도 붙인다)
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT`); // 발주기관 공고 원문(세움터가 주는 기관 게시물 주소)
   await q(`CREATE INDEX IF NOT EXISTS competitions_notice ON competitions (notice_date DESC)`);
   await q(`CREATE INDEX IF NOT EXISTS competitions_status ON competitions (status, notice_date DESC)`);
   await q(`

@@ -1,6 +1,7 @@
 // 건축 설계공모 조회 (DB에서만 읽음, 외부 요청 없음)
 import "server-only";
 import {
+  EAIS_LIST_URL,
   g2bNoticeUrl,
   hubDetailUrl,
   type CompetitionDetail,
@@ -28,7 +29,7 @@ export function parseQuery(p: URLSearchParams): CompetitionQuery {
     method: s("method").slice(0, 40),
     usage: s("usage").slice(0, 40),
     sido: s("sido").slice(0, 40),
-    source: src === "hub" || src === "g2b" ? src : "",
+    source: src === "hub" || src === "eais" || src === "g2b" ? src : "",
     from: ISO.test(s("from")) ? s("from") : "",
     to: ISO.test(s("to")) ? s("to") : "",
     page: Math.max(1, Math.floor(Number(s("page")) || 1)),
@@ -57,14 +58,19 @@ function where(f: CompetitionQuery) {
 
 const COLS = `c.id, c.source, c.pbp_no, c.cycl, c.title, c.method, c.usage, c.scale_m2, c.arch_act, c.org_name, c.org_type, c.location, c.sido,
   c.total_cost, c.construct_cost, c.design_fee, c.notice_at, c.reg_end, c.submit_end, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
-  c.announce_date, c.status, c.has_result,
+  c.announce_date, c.status, c.has_result, c.link_url,
   (SELECT string_agg(j.name, ', ' ORDER BY j.reserve, j.ord) FROM competition_jurors j WHERE j.competition_id = c.id) AS juror_names,
   (SELECT w.company FROM competition_winners w WHERE w.competition_id = c.id ORDER BY w.is_winner DESC, w.rank_sn LIMIT 1) AS winner_company`;
 
 type Row = Omit<CompetitionItem, "url">;
 const withUrl = (r: Row): CompetitionItem => ({
   ...r,
-  url: r.source === "hub" ? hubDetailUrl(r.pbp_no, r.cycl, r.has_result) : g2bNoticeUrl(r.pbp_no, r.cycl),
+  url:
+    r.source === "hub"
+      ? hubDetailUrl(r.pbp_no, r.cycl, r.has_result)
+      : r.source === "eais"
+        ? (r.link_url ?? EAIS_LIST_URL)
+        : g2bNoticeUrl(r.pbp_no, r.cycl),
 });
 
 const ORDER = "c.notice_date DESC NULLS LAST, c.id DESC";
@@ -110,7 +116,8 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
   const [jurors, winners] = await Promise.all([
     q<CompetitionDetail["jurors"][number]>(
       `SELECT j.judge_no, j.name, j.org, j.position, j.reserve, coalesce(j.fields, '{}') AS fields,
-              (SELECT count(*)::int FROM competition_jurors x WHERE x.judge_no = j.judge_no) AS history_count
+              (SELECT count(*)::int FROM competition_jurors x JOIN competitions xc ON xc.id = x.competition_id
+                 WHERE x.judge_no = j.judge_no AND xc.dup_of IS NULL) AS history_count
          FROM competition_jurors j WHERE j.competition_id = $1 ORDER BY j.reserve, j.ord`,
       [id],
     ),
@@ -129,7 +136,7 @@ export async function jurorHistory(judgeNo: string): Promise<JurorHistory | null
   const rows = await q<Row & { reserve: boolean; j_name: string; j_org: string | null; j_position: string | null; j_fields: string[] | null }>(
     `SELECT ${COLS}, j.reserve, j.name AS j_name, j.org AS j_org, j.position AS j_position, j.fields AS j_fields
        FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id
-      WHERE j.judge_no = $1 ORDER BY ${ORDER}`,
+      WHERE j.judge_no = $1 AND c.dup_of IS NULL ORDER BY ${ORDER}`,
     [judgeNo],
   );
   if (!rows.length) return null;

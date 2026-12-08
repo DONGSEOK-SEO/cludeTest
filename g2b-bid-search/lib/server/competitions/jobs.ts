@@ -1,10 +1,16 @@
 // 건축 설계공모 수집 작업: 매일 예약 실행, 관리용 주소, 이 PC의 수집 스크립트가 같이 쓴다.
 // 1) 건축HUB 목록(진행중·완료)을 모두 읽어 새 공모와 진행단계가 바뀐 공모를 찾는다
 // 2) 상세(공고정보·일정·심사위원)와 당선작을 받는다. 실행 시간 제한(budgetMs)이 지나면 남은 것은 다음 실행으로 넘긴다
-// 3) 건축HUB 입찰정보(나라장터 공고)에서 최근 "설계공모"·"제안공모" 공고를 찾아, 건축HUB에 없는 것만 따로 표시한다
+// 3) 세움터 공공건축 설계공모 전체 목록(진행상태 4가지)을 받는다
+// 4) 나라장터 공고: 건축HUB 입찰정보(건축 업종만) + 조달청 입찰공고 API(모든 용역)에서 "설계공모"·"제안공모"를 찾는다
+// 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
-import { addDays, dash, todayKst } from "../../dates";
+import { createHash } from "node:crypto";
+import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
+import { regionOf } from "../../region";
 import { q } from "../db";
+import { callAll, str, num as g2bNum } from "../g2b";
+import { EAIS_TABS, EaisClient, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { ensureSchema } from "./schema";
 
@@ -32,14 +38,6 @@ export function titleKey(t: string) {
     .replace(/\([^)]*\)|\[[^\]]*\]|「|」|『|』/g, "")
     .replace(/설계공모|제안공모|건축설계|설계용역|공모|공고|건축|설계|용역|사업|공사|신축|건립|조성|재공고|긴급|일반|제안/g, "")
     .replace(/[^0-9A-Za-z가-힣]/g, "");
-}
-
-function sameCompetition(a: string, b: string) {
-  const ka = titleKey(a);
-  const kb = titleKey(b);
-  if (ka.length < 4 || kb.length < 4) return false;
-  const head = (k: string) => k.slice(0, Math.min(8, k.length));
-  return ka.includes(head(kb)) || kb.includes(head(ka));
 }
 
 interface Stored {
@@ -139,81 +137,312 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
   return uniq.length;
 }
 
-/** 설계공모 자체가 아닌 공고: 공모 관리(운영) 용역, 취소공고, 행사 운영 용역 */
-const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제/;
+/** 설계공모 자체가 아닌 공고: 공모 관리(운영) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행 */
+const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행/;
+const IS_COMPETITION = /설계\s*공모|제안\s*공모/;
 
-/** 나라장터 공고(건축HUB 입찰정보) 중 설계공모를 넣고, 건축HUB에 같은 공모가 있으면 중복으로 표시한다 */
-async function collectG2b(hub: HubClient, days: number) {
+const SIDO_FULL: Record<string, string> = {
+  서울: "서울특별시",
+  부산: "부산광역시",
+  대구: "대구광역시",
+  인천: "인천광역시",
+  광주: "광주광역시",
+  전남광주: "전남광주통합특별시",
+  대전: "대전광역시",
+  울산: "울산광역시",
+  세종: "세종특별자치시",
+  경기: "경기도",
+  강원: "강원특별자치도",
+  충북: "충청북도",
+  충남: "충청남도",
+  전북: "전북특별자치도",
+  전남: "전라남도",
+  경북: "경상북도",
+  경남: "경상남도",
+  제주: "제주특별자치도",
+};
+
+async function upsertG2b(items: BpiItem[]) {
+  if (!items.length) return;
+  const todayIso = dash(todayKst());
+  await q(
+    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, construct_cost, notice_at, notice_date, submit_end, status)
+     SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.post, t.post::date, t.close, t.status
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[])
+            AS t(no, ord, title, org, loc, sido, price, post, close, status)
+     ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, org_name=COALESCE(EXCLUDED.org_name, competitions.org_name),
+       location=COALESCE(EXCLUDED.location, competitions.location), sido=COALESCE(EXCLUDED.sido, competitions.sido),
+       construct_cost=COALESCE(EXCLUDED.construct_cost, competitions.construct_cost), submit_end=EXCLUDED.submit_end, status=EXCLUDED.status, fetched_at=now()`,
+    [
+      items.map((i) => i.no),
+      items.map((i) => i.ord),
+      items.map((i) => i.title),
+      items.map((i) => i.org),
+      items.map((i) => i.location),
+      items.map((i) => (i.location ? sidoOf(i.location) : i.org ? (SIDO_FULL[regionOf(i.org)] ?? null) : null)),
+      items.map((i) => i.price),
+      items.map((i) => i.postDate),
+      items.map((i) => i.closeDate),
+      items.map((i) => (i.closeDate && i.closeDate.slice(0, 10) >= todayIso ? "ongoing" : "done")),
+    ],
+  );
+  // 정정공고로 차수가 바뀌면 예전 차수 행은 지운다
+  await q(
+    `DELETE FROM competitions c USING competitions n
+      WHERE c.source='g2b' AND n.source='g2b' AND c.pbp_no = n.pbp_no AND c.cycl < n.cycl`,
+  );
+}
+
+/** 건축HUB 입찰정보(나라장터 공고 중 건축 업종)에서 설계공모 */
+async function collectG2bHub(hub: HubClient, days: number) {
   const today = todayKst();
   const from = dash(addDays(today, -days));
   const to = dash(today);
   const found = new Map<string, BpiItem>();
   for (const kw of ["설계공모", "제안공모"]) {
     for (const it of await hub.searchBpi(kw, from, to)) {
-      if (!/설계\s*공모|제안\s*공모/.test(it.title) || NOT_COMPETITION.test(it.title)) continue;
+      if (!IS_COMPETITION.test(it.title) || NOT_COMPETITION.test(it.title)) continue;
       const cur = found.get(it.no);
       if (!cur || it.ord > cur.ord) found.set(it.no, it);
     }
   }
   const items = [...found.values()];
-  if (items.length) {
-    const todayIso = dash(today);
+  await upsertG2b(items);
+  return items.length;
+}
+
+/**
+ * 조달청 입찰공고 API(용역 전체)에서 공고명에 "설계공모"·"제안공모"가 들어간 공고.
+ * 건축HUB 입찰정보는 건축 업종 공고만 보여 줘서, 다른 업종으로 낸 설계공모(교육청·공기업 등)가 빠진다.
+ * 7일 구간마다 1회 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
+ */
+async function collectG2bApi(days: number) {
+  if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
+  const today = todayKst();
+  const found = new Map<string, BpiItem>();
+  let calls = 0;
+  for (const w of splitWindows(addDays(today, -days), today)) {
+    for (const kw of ["설계공모", "제안공모"]) {
+      calls++;
+      const raw = await callAll("bid", "getBidPblancListInfoServcPPSSrch02", {
+        inqryDiv: "1",
+        inqryBgnDt: `${w.from}0000`,
+        inqryEndDt: `${w.to}2359`,
+        bidNtceNm: kw,
+      });
+      for (const r of raw) {
+        const title = str(r.bidNtceNm);
+        if (!IS_COMPETITION.test(title) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
+        const it: BpiItem = {
+          no: str(r.bidNtceNo),
+          ord: str(r.bidNtceOrd) || "000",
+          title,
+          location: null,
+          org: str(r.dminsttNm) || str(r.ntceInsttNm) || null,
+          price: g2bNum(r.presmptPrce),
+          postDate: normDateTime(r.bidNtceDt).slice(0, 10) || null,
+          closeDate: normDateTime(r.bidClseDt) || null,
+        };
+        if (!it.no) continue;
+        const cur = found.get(it.no);
+        if (!cur || it.ord > cur.ord) found.set(it.no, it);
+      }
+    }
+  }
+  const items = [...found.values()];
+  await upsertG2b(items);
+  return { found: items.length, calls };
+}
+
+/** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
+async function jurorIds(names: string[]) {
+  const rows = await q<{ name: string; judge_no: string; n: string }>(
+    `SELECT name, min(judge_no) AS judge_no, count(DISTINCT judge_no) AS n FROM competition_jurors
+      WHERE name = ANY($1::text[]) AND judge_no !~ '^e[0-9a-f]{31}$' GROUP BY name`,
+    [names],
+  );
+  const hub = new Map(rows.filter((r) => Number(r.n) === 1).map((r) => [r.name, r.judge_no]));
+  return (name: string) => hub.get(name) ?? `e${createHash("md5").update(`eais:${name}`).digest("hex").slice(1)}`;
+}
+
+/** 세움터 공공건축 설계공모: 진행상태 4가지 목록을 받아 넣는다 */
+async function collectEais() {
+  const client = new EaisClient();
+  await client.open();
+  const items = new Map<string, EaisItem>();
+  const perTab: Record<string, number> = {};
+  for (const tab of EAIS_TABS) {
+    const list = await client.list(tab.stat);
+    perTab[tab.stat] = list.length;
+    for (const it of list) items.set(it.seq, it);
+  }
+  const all = [...items.values()];
+  if (!all.length) throw new Error("세움터 목록이 비어 있습니다(화면 구조가 바뀌었을 수 있음).");
+  const col = <T>(f: (i: EaisItem) => T) => all.map(f);
+  const ids = await q<{ id: string; pbp_no: string }>(
+    `INSERT INTO competitions (source, pbp_no, cycl, title, method, usage, scale_m2, org_name, org_type, dept, location, sido,
+       total_cost, design_fee, notice_at, notice_date, reg_end, submit_end, review_date, announce_date, status, step, has_result,
+       intl, repbp, link_url, detail_at, winners_at)
+     SELECT 'eais', t.seq, '1', t.title, t.method, t.usage, t.scale, t.org, t.otype, t.dept, t.loc, t.sido,
+            t.tcost, t.dfee, t.notice, substr(t.notice, 1, 10)::date, t.reg, t.submit, t.review::date, t.ann, t.status, t.stat, t.res,
+            t.intl, t.repbp, t.link, now(), CASE WHEN t.res THEN now() END
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
+                   $11::bigint[], $12::bigint[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[], $19::text[],
+                   $20::boolean[], $21::boolean[], $22::boolean[], $23::text[])
+            AS t(seq, title, method, usage, scale, org, otype, dept, loc, sido, tcost, dfee, notice, reg, submit, review, ann, status, stat,
+                 res, intl, repbp, link)
+     ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, method=EXCLUDED.method, usage=EXCLUDED.usage,
+       scale_m2=EXCLUDED.scale_m2, org_name=EXCLUDED.org_name, org_type=EXCLUDED.org_type, dept=EXCLUDED.dept, location=EXCLUDED.location,
+       sido=EXCLUDED.sido, total_cost=EXCLUDED.total_cost, design_fee=EXCLUDED.design_fee, notice_at=EXCLUDED.notice_at,
+       notice_date=EXCLUDED.notice_date, reg_end=EXCLUDED.reg_end, submit_end=EXCLUDED.submit_end, review_date=EXCLUDED.review_date,
+       announce_date=EXCLUDED.announce_date, status=EXCLUDED.status, step=EXCLUDED.step, has_result=EXCLUDED.has_result,
+       intl=EXCLUDED.intl, repbp=EXCLUDED.repbp, link_url=EXCLUDED.link_url, detail_at=now(),
+       winners_at=CASE WHEN EXCLUDED.has_result THEN now() ELSE competitions.winners_at END, fetched_at=now()
+     RETURNING id, pbp_no`,
+    [
+      col((i) => i.seq),
+      col((i) => i.title),
+      col((i) => i.method),
+      col((i) => i.usage),
+      col((i) => i.scale),
+      col((i) => i.org),
+      col((i) => i.orgType),
+      col((i) => i.dept),
+      col((i) => i.location),
+      col((i) => i.sido),
+      col((i) => i.totalCost),
+      col((i) => i.designFee),
+      col((i) => i.noticeAt),
+      col((i) => i.regEnd),
+      col((i) => i.submitEnd),
+      col((i) => i.reviewDate),
+      col((i) => i.announceDate),
+      col((i) => i.status),
+      col((i) => i.stat),
+      col((i) => Boolean(i.winner)),
+      col((i) => i.intl),
+      col((i) => i.repbp),
+      col((i) => i.linkUrl),
+    ],
+  );
+  const idOf = new Map(ids.map((r) => [r.pbp_no, r.id]));
+  // 심사위원·당선 업체: 세움터 행 것만 통째로 바꾼다
+  const eaisIds = all.map((i) => idOf.get(i.seq)).filter(Boolean) as string[];
+  await q(`DELETE FROM competition_jurors WHERE competition_id = ANY($1::bigint[])`, [eaisIds]);
+  await q(`DELETE FROM competition_winners WHERE competition_id = ANY($1::bigint[])`, [eaisIds]);
+  const idFor = await jurorIds([...new Set(all.flatMap((i) => i.jurors))]);
+  const jc: string[] = [];
+  const jn: string[] = [];
+  const jname: string[] = [];
+  const jord: number[] = [];
+  for (const it of all) {
+    const cid = idOf.get(it.seq);
+    if (!cid) continue;
+    const seen = new Set<string>();
+    it.jurors.forEach((name, ord) => {
+      const no = idFor(name);
+      if (seen.has(no)) return;
+      seen.add(no);
+      jc.push(cid);
+      jn.push(no);
+      jname.push(name);
+      jord.push(ord);
+    });
+  }
+  for (let k = 0; k < jc.length; k += 5000) {
     await q(
-      `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, construct_cost, notice_at, notice_date, submit_end, status)
-       SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.post, t.post::date, t.close, t.status
-         FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[])
-              AS t(no, ord, title, org, loc, sido, price, post, close, status)
-       ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, org_name=EXCLUDED.org_name, location=EXCLUDED.location,
-         sido=EXCLUDED.sido, construct_cost=EXCLUDED.construct_cost, submit_end=EXCLUDED.submit_end, status=EXCLUDED.status, fetched_at=now()`,
-      [
-        items.map((i) => i.no),
-        items.map((i) => i.ord),
-        items.map((i) => i.title),
-        items.map((i) => i.org),
-        items.map((i) => i.location),
-        items.map((i) => sidoOf(i.location)),
-        items.map((i) => i.price),
-        items.map((i) => i.postDate),
-        items.map((i) => i.closeDate),
-        items.map((i) => (i.closeDate && i.closeDate >= todayIso ? "ongoing" : "done")),
-      ],
-    );
-    // 정정공고로 차수가 바뀌면 예전 차수 행은 지운다
-    await q(
-      `DELETE FROM competitions c USING competitions n
-        WHERE c.source='g2b' AND n.source='g2b' AND c.pbp_no = n.pbp_no AND c.cycl < n.cycl`,
+      `INSERT INTO competition_jurors (competition_id, judge_no, name, ord)
+       SELECT t.c, t.no, t.nm, t.ord FROM unnest($1::bigint[], $2::text[], $3::text[], $4::int[]) AS t(c, no, nm, ord)
+       ON CONFLICT DO NOTHING`,
+      [jc.slice(k, k + 5000), jn.slice(k, k + 5000), jname.slice(k, k + 5000), jord.slice(k, k + 5000)],
     );
   }
-  await q(`DELETE FROM competitions WHERE source='g2b' AND title ~ $1`, [NOT_COMPETITION.source]);
-  // 중복 표시
-  // 1) 같은 기관이 같은 공모를 공고번호를 바꿔 다시 낸 것(재공고·수정공고): 가장 최근 것만 남긴다
-  // 2) 남은 것 중 건축HUB에 같은 공모(공고일 60일 안쪽, 이름이 같음)가 있으면 건축HUB 쪽만 보인다
-  const g2b = await q<{ id: string; title: string; org_name: string | null; notice_date: string | null }>(
-    `SELECT id, title, org_name, to_char(notice_date, 'YYYY-MM-DD') AS notice_date FROM competitions WHERE source='g2b'
-      ORDER BY notice_date DESC NULLS LAST, id DESC`,
-  );
-  const hubRows = await q<{ id: string; title: string; notice_date: string | null }>(
-    `SELECT id, title, to_char(notice_date, 'YYYY-MM-DD') AS notice_date FROM competitions WHERE source='hub'`,
-  );
+  const won = all.filter((i) => i.winner && idOf.get(i.seq));
+  if (won.length) {
+    await q(
+      `INSERT INTO competition_winners (competition_id, rank_sn, award, company, is_winner)
+       SELECT t.c, 1, t.award, t.company, true FROM unnest($1::bigint[], $2::text[], $3::text[]) AS t(c, award, company)`,
+      [won.map((i) => idOf.get(i.seq)), won.map((i) => i.winner!.award ?? "당선작"), won.map((i) => i.winner!.company)],
+    );
+  }
+  return { listed: perTab, total: all.length, jurorRows: jc.length, winners: won.length, calls: client.calls };
+}
+
+interface DupRow {
+  id: string;
+  source: string;
+  title: string;
+  org_name: string | null;
+  notice_date: string | null;
+}
+
+/**
+ * 같은 공모가 여러 출처에 있으면 하나만 보이게 한다(dup_of). 우선순위: 건축HUB(심사위원·당선작 상세) > 세움터 > 나라장터
+ * - 나라장터: 같은 기관이 같은 공모를 공고번호를 바꿔 다시 낸 것(재공고)은 가장 최근 것만 남긴다
+ * - 이름 비교(titleKey 앞 8글자)와 공고일 60일 안쪽으로 같은 공모를 찾는다
+ */
+async function markDuplicates() {
+  const rows = (
+    await q<DupRow>(
+      `SELECT id, source, title, org_name, to_char(notice_date, 'YYYY-MM-DD') AS notice_date FROM competitions
+        ORDER BY notice_date DESC NULLS LAST, id DESC`,
+    )
+  ).map((r) => {
+    const key = titleKey(r.title);
+    return { ...r, key, head: key.slice(0, 8), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
+  });
+  type Row = (typeof rows)[number];
+  const hub = rows.filter((r) => r.source === "hub");
+  const eais = rows.filter((r) => r.source === "eais");
+  const g2b = rows.filter((r) => r.source === "g2b");
+  const target = new Map<string, string | null>();
+  // sameCompetition 과 같은 규칙(이름 열쇠 앞 8글자)을 미리 계산한 열쇠로 비교한다(세움터 수천 건 × 건축HUB 수천 건)
+  const find = (pool: Row[], r: Row) =>
+    r.key.length < 4
+      ? null
+      : (pool.find(
+          (h) =>
+            h.key.length >= 4 &&
+            (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 60 * 86400_000) &&
+            (h.key.includes(r.head) || r.key.includes(h.head)),
+        )?.id ?? null);
+  let eaisInHub = 0;
+  for (const e of eais) {
+    const t = find(hub, e);
+    if (t) eaisInHub++;
+    target.set(e.id, t);
+  }
+  const eaisShown = eais.filter((e) => !target.get(e.id));
   const keeper = new Map<string, string>();
-  let linked = 0;
+  let g2bLinked = 0;
   let repeated = 0;
   for (const g of g2b) {
     const key = `${g.org_name ?? ""}|${titleKey(g.title)}`;
-    let target: string | null = keeper.get(key) ?? null;
-    if (target) repeated++;
+    let t: string | null = keeper.get(key) ?? null;
+    if (t) repeated++;
     else {
       keeper.set(key, g.id);
-      const near = hubRows.filter((h) => {
-        if (!h.notice_date || !g.notice_date) return true;
-        return Math.abs(new Date(h.notice_date).getTime() - new Date(g.notice_date).getTime()) <= 60 * 86400_000;
-      });
-      target = near.find((h) => sameCompetition(h.title, g.title))?.id ?? null;
-      if (target) linked++;
+      t = find(hub, g) ?? find(eaisShown, g);
+      if (t) g2bLinked++;
     }
-    await q(`UPDATE competitions SET dup_of = $2 WHERE id = $1 AND dup_of IS DISTINCT FROM $2`, [g.id, target]);
+    target.set(g.id, t);
   }
-  return { searched: items.length, inHub: linked, repeated, g2bOnly: g2b.length - linked - repeated };
+  const changed = [...target.entries()];
+  for (let k = 0; k < changed.length; k += 2000) {
+    const part = changed.slice(k, k + 2000);
+    await q(
+      `UPDATE competitions c SET dup_of = t.dup FROM unnest($1::bigint[], $2::bigint[]) AS t(id, dup)
+        WHERE c.id = t.id AND c.dup_of IS DISTINCT FROM t.dup`,
+      [part.map(([id]) => id), part.map(([, dup]) => dup)],
+    );
+  }
+  return {
+    eaisInHub,
+    eaisOnly: eais.length - eaisInHub,
+    g2bLinked,
+    g2bRepeated: repeated,
+    g2bOnly: g2b.length - g2bLinked - repeated,
+  };
 }
 
 /**
@@ -221,13 +450,29 @@ async function collectG2b(hub: HubClient, days: number) {
  * - budgetMs: 이 시간이 지나면 남은 상세 수집은 다음 실행으로 넘긴다(Vercel 함수 제한 300초)
  * - refreshHours: 진행중 공모의 상세를 다시 받는 간격(일정·심사위원이 바뀔 수 있음)
  */
-export async function runCollect({ budgetMs = 230_000, kind = "daily", refreshHours = 72, g2bDays = 90, fullList = false } = {}) {
+export async function runCollect({
+  budgetMs = 230_000,
+  kind = "daily",
+  refreshHours = 72,
+  g2bDays = 90,
+  g2bApiDays = 14,
+  fullList = false,
+} = {}) {
   const started = Date.now();
   await ensureSchema();
   const [run] = await q<{ id: string }>(`INSERT INTO competition_collect_runs (kind) VALUES ($1) RETURNING id`, [kind]);
   const hub = new HubClient();
   const summary: Record<string, unknown> = {};
   let ok = true;
+  // 세움터(가장 많은 출처)는 빠르니(요청 5번) 먼저 받는다. 건축HUB가 막혀도 세움터·나라장터는 계속 받는다
+  try {
+    summary.eais = await collectEais();
+  } catch (e) {
+    ok = false;
+    summary.eais = { error: (e as Error).message };
+  }
+  // 뒤의 나라장터·중복 정리에 쓸 시간을 남긴다
+  const hubBudget = budgetMs - 45_000;
   try {
     await hub.open();
     const stored = new Map(
@@ -280,7 +525,7 @@ export async function runCollect({ budgetMs = 230_000, kind = "daily", refreshHo
     let jurorRows = 0;
     let winnerSets = 0;
     const errors: string[] = [];
-    const timeLeft = () => budgetMs - (Date.now() - started);
+    const timeLeft = () => hubBudget - (Date.now() - started);
     for (const it of detailQueue) {
       if (timeLeft() < 8_000) break;
       try {
@@ -305,21 +550,37 @@ export async function runCollect({ budgetMs = 230_000, kind = "daily", refreshHo
       summary.errors = errors.slice(0, 20);
     }
 
-    // 3) 나라장터 공고 (남은 시간이 있을 때)
-    if (timeLeft() > 25_000) {
-      try {
-        summary.g2b = await collectG2b(hub, g2bDays);
-      } catch (e) {
-        ok = false;
-        summary.g2b = { error: (e as Error).message };
-      }
-    } else summary.g2b = { skipped: "시간 부족" };
     const remaining = detailQueue.length - details + Math.max(0, winnerQueue.length - winnerSets);
     summary.remaining = remaining;
   } catch (e) {
     ok = false;
-    summary.error = (e as Error).message;
+    summary.hubError = (e as Error).message;
   }
+  const left = () => budgetMs - (Date.now() - started);
+  // 나라장터 공고: 건축HUB 입찰정보(건축 업종) + 조달청 API(모든 용역)
+  const g2b: Record<string, unknown> = {};
+  if (left() > 25_000) {
+    try {
+      g2b.hub = await collectG2bHub(hub, g2bDays);
+    } catch (e) {
+      ok = false;
+      g2b.hub = { error: (e as Error).message };
+    }
+  } else g2b.hub = { skipped: "시간 부족" };
+  try {
+    g2b.api = await collectG2bApi(g2bApiDays);
+  } catch (e) {
+    ok = false;
+    g2b.api = { error: (e as Error).message };
+  }
+  try {
+    await q(`DELETE FROM competitions WHERE source='g2b' AND title ~ $1`, [NOT_COMPETITION.source]);
+    summary.dedup = await markDuplicates();
+  } catch (e) {
+    ok = false;
+    summary.dedup = { error: (e as Error).message };
+  }
+  summary.g2b = g2b;
   summary.calls = hub.calls;
   summary.seconds = Math.round((Date.now() - started) / 1000);
   await q(`UPDATE competition_collect_runs SET finished_at = now(), ok = $2, summary = $3 WHERE id = $1`, [run.id, ok, JSON.stringify(summary)]);

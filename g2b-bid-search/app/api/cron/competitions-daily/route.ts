@@ -1,4 +1,4 @@
-// 매일 예약 실행: 건축HUB 설계공모 목록을 다시 읽어 새 공모·바뀐 공모의 상세와 당선작을 받고, 나라장터 설계공모 공고를 더한다.
+// 매일 예약 실행: 세움터 설계공모 전체, 건축HUB 새 공모·바뀐 공모의 상세와 당선작, 나라장터 설계공모 공고를 받고 출처 간 중복을 정리한다.
 // Vercel Cron이 Authorization: Bearer CRON_SECRET 을 보낸다. 시간이 모자라면 남은 것은 다음 날 이어서 받는다.
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";

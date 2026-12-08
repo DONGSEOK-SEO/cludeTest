@@ -5,7 +5,7 @@ import { runCollect } from "../lib/server/competitions/jobs";
 
 async function main() {
   if (!process.env.DATABASE_URL) throw new Error(".env.local 에 DATABASE_URL 값이 없습니다.");
-  const r = await runCollect({ budgetMs: 60 * 60_000, kind: "local", g2bDays: 365, fullList: true });
+  const r = await runCollect({ budgetMs: 60 * 60_000, kind: "local", g2bDays: 365, g2bApiDays: 365, fullList: true });
   console.log(JSON.stringify(r, null, 2));
   return r.ok ? 0 : 1;
 }
