@@ -218,12 +218,19 @@ async function collectG2bHub(hub: HubClient, days: number) {
  * 건축HUB 입찰정보는 건축 업종 공고만 보여 주고, "○○ 건립 설계용역"처럼 공고명에 "공모"가 없는 설계공모도 많아서다.
  * 7일 구간마다 키워드별로 몇 번씩 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
  */
-async function collectG2bApi(days: number) {
+async function collectG2bApi(days: number, deadline = Infinity) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
   const today = todayKst();
   const found = new Map<string, BpiItem>();
   let calls = 0;
-  for (const w of splitWindows(addDays(today, -days), today)) {
+  let stopped = false;
+  // 최근 구간부터 받고 구간마다 바로 넣는다(시간이 모자라 끊겨도 받은 만큼은 남는다)
+  for (const w of splitWindows(addDays(today, -days), today).reverse()) {
+    if (Date.now() > deadline) {
+      stopped = true;
+      break;
+    }
+    const before = new Set(found.keys());
     for (const kw of ["설계", "공모"]) {
       calls++;
       const raw = await callAll("bid", "getBidPblancListInfoServcPPSSrch02", {
@@ -251,10 +258,9 @@ async function collectG2bApi(days: number) {
         if (!cur || it.ord > cur.ord) found.set(it.no, it);
       }
     }
+    await upsertG2b([...found.values()].filter((it) => !before.has(it.no)));
   }
-  const items = [...found.values()];
-  await upsertG2b(items);
-  return { found: items.length, calls };
+  return { found: found.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
 }
 
 /** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
@@ -574,7 +580,7 @@ export async function runCollect({
     }
   } else g2b.hub = { skipped: "시간 부족" };
   try {
-    g2b.api = await collectG2bApi(g2bApiDays);
+    g2b.api = await collectG2bApi(g2bApiDays, started + budgetMs - 15_000);
   } catch (e) {
     ok = false;
     g2b.api = { error: (e as Error).message };
