@@ -460,6 +460,7 @@ export async function runCollect({
   g2bDays = 90,
   g2bApiDays = 14,
   fullList = false,
+  skipHub = false,
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -477,6 +478,7 @@ export async function runCollect({
   // 뒤의 나라장터·중복 정리에 쓸 시간을 남긴다
   const hubBudget = budgetMs - 45_000;
   try {
+    if (skipHub) throw new Error("건축HUB 건너뜀(요청)");
     await hub.open();
     const stored = new Map(
       (
@@ -556,13 +558,14 @@ export async function runCollect({
     const remaining = detailQueue.length - details + Math.max(0, winnerQueue.length - winnerSets);
     summary.remaining = remaining;
   } catch (e) {
-    ok = false;
+    if (!skipHub) ok = false;
     summary.hubError = (e as Error).message;
   }
   const left = () => budgetMs - (Date.now() - started);
   // 나라장터 공고: 건축HUB 입찰정보(건축 업종) + 조달청 API(모든 용역)
   const g2b: Record<string, unknown> = {};
-  if (left() > 25_000) {
+  if (skipHub) g2b.hub = { skipped: "건축HUB 건너뜀" };
+  else if (left() > 25_000) {
     try {
       g2b.hub = await collectG2bHub(hub, g2bDays);
     } catch (e) {
