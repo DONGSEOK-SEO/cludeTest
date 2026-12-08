@@ -40,7 +40,7 @@ const ORG_TYPE: Record<string, string> = {
   "7": "지방공기업",
   "99": "기타",
 };
-const USAGE: Record<string, string> = {
+export const USAGE: Record<string, string> = {
   "1": "단독주택",
   "2": "공동주택",
   "3": "제1종 근린생활시설",
@@ -145,7 +145,7 @@ export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem
     regEnd: eaisDate(r.regClosDt),
     submitEnd: eaisDate(r.pssrpSubmtClosDate) ?? eaisDate(r.pssrpSubmtClosDay),
     reviewDate: eaisDate(r.pssrpJdgmnStrtDate, false),
-    announceDate: eaisDate(r.winPrdctPresnatnDt),
+    announceDate: eaisDate(r.winPrdctPresnatnDate) ?? eaisDate(r.winPrdctPresnatnDt), // 실제 값은 …Date 에 옴
     intl: s(r.intrlPssrpYn) === "1",
     repbp: s(r.repblancYnCd) === "1",
     linkUrl: /^https?:\/\//i.test(link) ? link : null,
@@ -230,6 +230,16 @@ export class EaisClient {
 
   /** 진행상태 하나의 전체 목록 */
   async list(stat: EaisStat, max = 20000): Promise<EaisItem[]> {
+    const out = new Map<string, EaisItem>();
+    for (const r of await this.listRaw(stat, max)) {
+      const it = toEaisItem(r, stat);
+      if (it) out.set(it.seq, it);
+    }
+    return [...out.values()];
+  }
+
+  /** 세움터가 주는 원래 행(항목 확인용) */
+  async listRaw(stat: EaisStat, max = 20000): Promise<Record<string, unknown>[]> {
     const body = {
       pssrpPblancSidoCd: "",
       pssrpPblancMthdCd: "",
@@ -265,12 +275,7 @@ export class EaisClient {
       throw new Error(`세움터 응답이 JSON이 아닙니다: ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 80)}`);
     }
     if (!Array.isArray(d.dataList)) throw new Error(`세움터 목록이 없습니다(${stat}): ${d.caisMessage?.resultMessage ?? "응답 형식이 바뀜"}`);
-    const out = new Map<string, EaisItem>();
-    for (const r of d.dataList) {
-      const it = toEaisItem(r, stat);
-      if (it) out.set(it.seq, it);
-    }
-    return [...out.values()];
+    return d.dataList;
   }
 }
 
