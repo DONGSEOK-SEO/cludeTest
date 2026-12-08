@@ -1,8 +1,9 @@
 "use client";
-// 건축 설계공모 화면. 건축HUB(국토교통부) 설계공모와 나라장터 설계공모 공고를 모은 DB에서만 읽는다.
+// 건축 설계공모 화면. 건축HUB(국토교통부)·세움터 공공건축 설계공모와 나라장터 설계공모 공고를 모은 DB에서만 읽는다.
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
+  EAIS_LIST_URL,
   SOURCE_LABEL,
   STATUS_LABEL,
   type CompetitionDetail,
@@ -22,7 +23,7 @@ interface Filters {
   method: string;
   usage: string;
   sido: string;
-  source: "" | "hub" | "g2b";
+  source: "" | "hub" | "eais" | "g2b";
   from: string;
   to: string;
 }
@@ -132,7 +133,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
           { header: "원문", width: 40, value: (d) => d.url },
         ],
         r.rows,
-        `건축 설계공모 · 출처: 건축HUB(국토교통부) 설계공모, 나라장터 공고(건축HUB 입찰정보)${
+        `건축 설계공모 · 출처: 건축HUB(국토교통부) 설계공모, 세움터 공공건축 설계공모, 나라장터 공고${
           r.truncated ? ` · 최근 ${r.limit.toLocaleString()}건만` : ""
         }`,
       );
@@ -182,8 +183,8 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
       </header>
       <main className="wrap">
         <p className="intro">
-          공공 건축 설계공모를 건축HUB(국토교통부 건축서비스산업 정보체계)에서 매일 모아, 공모 정보·일정·심사위원·당선작을 함께 보여 줍니다. 건축HUB에
-          없는 나라장터 설계공모 공고도 더했습니다.
+          공공 건축 설계공모를 건축HUB(국토교통부 건축서비스산업 정보체계), 세움터 공공건축 설계공모, 나라장터에서 매일 모아 공모 정보·일정·심사위원·당선작을
+          함께 보여 줍니다. 같은 공모는 한 번만 보입니다(건축HUB → 세움터 → 나라장터 순).
         </p>
         <div className="notice info">
           <b>데이터 수집 현황</b>{" "}
@@ -215,6 +216,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
               [
                 ["", "전체"],
                 ["hub", "건축HUB"],
+                ["eais", "세움터"],
                 ["g2b", "나라장터만"],
               ] as const
             ).map(([v, label]) => (
@@ -331,7 +333,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                         </td>
                         <td className="name">
                           {d.title}
-                          {d.source === "g2b" && <span className="tag">나라장터</span>}
+                          {d.source !== "hub" && <span className="tag">{SOURCE_LABEL[d.source]}</span>}
                         </td>
                         <td className="org">{d.org_name}</td>
                         <td className="nowrap">{d.method}</td>
@@ -384,11 +386,11 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
 
           <div className="foot">
             <div>
-              출처: 건축HUB(국토교통부 건축서비스산업 정보체계) &quot;건축 설계공모 공고 및 결과&quot;, 나라장터 입찰공고(건축HUB 입찰정보에서
-              &quot;설계공모&quot;·&quot;제안공모&quot;로 찾은 것 중 건축HUB에 없는 것).
+              출처: 건축HUB(국토교통부 건축서비스산업 정보체계) &quot;건축 설계공모 공고 및 결과&quot;, 세움터(건축행정시스템) &quot;공공건축
+              설계공모&quot;, 나라장터 입찰공고(공고명에 &quot;설계공모&quot;·&quot;제안공모&quot;가 들어간 것).
             </div>
             <div>
-              건축HUB에는 공개 API가 없어 공개 화면의 정보를 매일 한 번 모읍니다. 기관 홈페이지에만 올린 공모나 민간 공모는 빠질 수 있으니, 정확한 내용은
+              건축HUB·세움터에는 공개 API가 없어 공개 화면의 정보를 매일 한 번 모읍니다. 기관 홈페이지에만 올린 공모나 민간 공모는 빠질 수 있으니, 정확한 내용은
               각 행의 원문에서 확인하세요.
             </div>
             <div>심사위원 &quot;심사 이력&quot;은 이 화면이 모은 공모 안에서만 셉니다.</div>
@@ -581,6 +583,22 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
         </details>
       )}
       {it.source === "g2b" && <div className="small muted">나라장터 공고는 공고 목록 정보만 있습니다. 심사위원·일정은 원문 공고문에서 확인하세요.</div>}
+      {it.source === "eais" && (
+        <div className="small muted">
+          세움터 공공건축 설계공모 정보입니다. 심사위원은 이름만 공개돼 소속을 알 수 없고, 같은 이름은 한 사람으로 셉니다.{" "}
+          <a href={EAIS_LIST_URL} target="_blank" rel="noreferrer">
+            세움터에서 보기
+          </a>
+          {it.link_url && (
+            <>
+              {" · "}
+              <a href={it.link_url} target="_blank" rel="noreferrer">
+                발주기관 공고 원문
+              </a>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }

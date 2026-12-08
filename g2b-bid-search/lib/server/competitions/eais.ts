@@ -1,0 +1,252 @@
+// 세움터(건축행정시스템, www.eais.go.kr) '공공건축 설계공모' 수집기.
+// 공공기관이 설계공모를 올리는 국가 등록처라 건축HUB보다 많다(2026-12-08 기준 5,857건, 2019년부터).
+// 공개 API가 없어 화면이 부르는 목록 요청(POST /awp/AWPAIA01R02, JSON)을 그대로 보낸다.
+// - 화면이 붙이는 머리글 UntClsfCd: 1000 이 없으면 400으로 막힌다
+// - currentPage=0, countPerPage=N 이면 처음 N건을 한 번에 준다(진행상태 4가지를 한 번씩, 하루 4회 호출)
+// - 목록에 공고 정보·일정·심사위원 이름·당선 업체가 다 들어 있어 상세는 부르지 않는다
+// 담당자 이름·아이디는 받지 않는다.
+import "server-only";
+
+const BASE = "https://www.eais.go.kr";
+const PAGE = `${BASE}/moct/awp/aia01/AWPAIA01L01`;
+const LIST = `${BASE}/awp/AWPAIA01R02`;
+const UA = "Mozilla/5.0 (compatible; buildtalk-research)";
+
+/** 목록의 진행상태 탭 */
+export const EAIS_TABS = [
+  { stat: "progRegist", status: "ongoing" as const }, // 참가등록중
+  { stat: "progReceipt", status: "ongoing" as const }, // 작품접수중
+  { stat: "finJudgeUnregist", status: "done" as const }, // 완료(심사결과 미등록)
+  { stat: "finJudgeRegist", status: "done" as const }, // 완료(심사결과 등록)
+];
+export type EaisStat = (typeof EAIS_TABS)[number]["stat"];
+
+// 세움터 코드표(AWPAIA01R01?code=PB001/PB003/PB012, 2026-12-08 확인)
+const METHOD: Record<string, string> = {
+  "1": "일반",
+  "2": "2단계",
+  "3": "제안",
+  "4": "제한",
+  "5": "지명",
+  "6": "기타",
+  "7": "간이",
+};
+const ORG_TYPE: Record<string, string> = {
+  "1": "국가기관(중앙부처)",
+  "2": "광역지자체",
+  "8": "기초지자체",
+  "3": "교육청",
+  "6": "공공기관",
+  "7": "지방공기업",
+  "99": "기타",
+};
+const USAGE: Record<string, string> = {
+  "1": "단독주택",
+  "2": "공동주택",
+  "3": "제1종 근린생활시설",
+  "4": "제2종 근린생활시설",
+  "5": "문화 및 집회시설",
+  "6": "종교시설",
+  "7": "판매시설",
+  "8": "운수시설",
+  "9": "의료시설",
+  "10": "교육연구시설",
+  "11": "노유자시설",
+  "12": "수련시설",
+  "13": "운동시설",
+  "14": "업무시설",
+  "15": "숙박시설",
+  "16": "위락시설",
+  "17": "관광 휴게시설",
+  "18": "장례시설",
+  "19": "공장",
+  "20": "창고시설",
+  "21": "위험물저장및처리시설",
+  "22": "자동차관련시설",
+  "23": "동·식물관련시설",
+  "24": "교정및군사시설",
+  "25": "방송통신시설",
+  "26": "발전시설",
+  "27": "묘지관련시설",
+  "28": "자원순환관련시설",
+  "29": "야영장시설",
+};
+
+export interface EaisItem {
+  seq: string; // 공고 일련번호(pssrpPblancSeqno)
+  stat: EaisStat;
+  status: "ongoing" | "done";
+  title: string;
+  method: string | null;
+  usage: string | null;
+  scale: number | null;
+  org: string | null;
+  orgType: string | null;
+  dept: string | null;
+  location: string | null;
+  sido: string | null;
+  totalCost: number | null; // 총사업비(pssrpPrrngAmt)
+  designFee: number | null;
+  noticeAt: string | null; // YYYY-MM-DD HH:MI
+  regEnd: string | null;
+  submitEnd: string | null;
+  reviewDate: string | null; // YYYY-MM-DD
+  announceDate: string | null;
+  intl: boolean;
+  repbp: boolean;
+  linkUrl: string | null; // 기관 공고 원문
+  jurors: string[]; // 심사위원 이름(세움터는 소속·고유번호를 주지 않는다)
+  winner: { company: string; award: string | null } | null;
+}
+
+const s = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
+const num = (v: unknown) => {
+  const t = s(v).replace(/[^\d.]/g, "");
+  const n = Number(t);
+  return t && Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** 20261208170000 / 2026.12.08 / 20261208 → "2026-12-08 17:00" 또는 "2026-12-08" */
+export function eaisDate(v: unknown, withTime = true): string | null {
+  const d = s(v).replace(/\D/g, "");
+  if (d.length < 8) return null;
+  const day = `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+  if (!withTime || d.length < 12) return day;
+  const hm = `${d.slice(8, 10)}:${d.slice(10, 12)}`;
+  return hm === "00:00" ? day : `${day} ${hm}`;
+}
+
+export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem | null {
+  const seq = s(r.pssrpPblancSeqno);
+  const title = s(r.pssrpPblancNm);
+  if (!seq || !title) return null;
+  const tab = EAIS_TABS.find((t) => t.stat === stat)!;
+  const lot = [s(r.pssrpMnnm), s(r.pssrpSlno)].filter((x) => x && x !== "0").join("-");
+  const location =
+    [s(r.naSidoNm), s(r.naSigunguNm), s(r.naBjdongNm), lot, s(r.pssrpDetlAddr)].filter((x) => x && x !== "null").join(" ") || null;
+  const link = s(r.pssrpLinkPath);
+  const company = s(r.winPssrpPartinOfficeNm);
+  return {
+    seq,
+    stat,
+    status: tab.status,
+    title,
+    method: METHOD[s(r.pssrpPblancMthdCd)] ?? null,
+    usage: USAGE[s(r.pssrpPrposGuyukCd)] ?? null,
+    scale: num(r.pssrpScaleNm),
+    org: s(r.pssrpKikNm) || null,
+    orgType: ORG_TYPE[s(r.pssrpKikTypeCd)] ?? null,
+    dept: s(r.pssrpChargeDeptNm) || null,
+    location,
+    sido: s(r.naSidoNm) || null,
+    totalCost: num(r.pssrpPrrngAmt),
+    designFee: num(r.pssrpDsgnAmt),
+    noticeAt: eaisDate(r.pssrpPblancDt),
+    regEnd: eaisDate(r.regClosDt),
+    submitEnd: eaisDate(r.pssrpSubmtClosDate) ?? eaisDate(r.pssrpSubmtClosDay),
+    reviewDate: eaisDate(r.pssrpJdgmnStrtDate, false),
+    announceDate: eaisDate(r.winPrdctPresnatnDt),
+    intl: s(r.intrlPssrpYn) === "1",
+    repbp: s(r.repblancYnCd) === "1",
+    linkUrl: /^https?:\/\//i.test(link) ? link : null,
+    jurors: [
+      ...new Set(
+        s(r.pssrpJudgeNms)
+          .split(/[,，]/)
+          .map((x) => x.trim())
+          .filter((x) => x && x !== "null"),
+      ),
+    ],
+    winner: company && company !== "null" ? { company, award: s(r.winPssrpPartinWnpzNm) || null } : null,
+  };
+}
+
+export class EaisClient {
+  private cookie = "";
+  calls = 0;
+
+  private keep(res: Response) {
+    for (const c of res.headers.getSetCookie?.() ?? []) {
+      const kv = c.split(";")[0];
+      const k = kv.split("=")[0];
+      this.cookie = this.cookie
+        .split("; ")
+        .filter((x) => x && !x.startsWith(`${k}=`))
+        .concat(kv)
+        .join("; ");
+    }
+  }
+
+  private async request(url: string, init: RequestInit = {}, attempts = 3): Promise<string> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await fetch(url, {
+          ...init,
+          headers: { "User-Agent": UA, ...(this.cookie ? { Cookie: this.cookie } : {}), ...(init.headers ?? {}) },
+          cache: "no-store",
+          signal: AbortSignal.timeout(60000),
+        });
+        this.calls++;
+        this.keep(res);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.text();
+      } catch (e) {
+        if (attempt + 1 >= attempts) throw new Error(`세움터 연결 실패: ${(e as Error).message}`);
+        await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
+      }
+    }
+  }
+
+  /** 화면을 한 번 열어 세션 쿠키를 받는다(없어도 되지만 화면과 같은 순서로 부른다) */
+  async open() {
+    await this.request(PAGE);
+  }
+
+  /** 진행상태 하나의 전체 목록 */
+  async list(stat: EaisStat, max = 20000): Promise<EaisItem[]> {
+    const body = {
+      pssrpPblancSidoCd: "",
+      pssrpPblancMthdCd: "",
+      pssrpKikTypeCd: "",
+      pssrpPblancPrposCd: "",
+      pssrpPblancScale: "",
+      pssrpDsgnAmt: "",
+      pssrpBildngTypeCd: "",
+      pssrpPblancRegYear: "",
+      pssrpPblancType: "all",
+      condition: "",
+      pssrpProgStatNm: stat,
+      currentPage: 0,
+      countPerPage: max,
+      searchActiveYn: "Y",
+      gubun: "",
+    };
+    const text = await this.request(LIST, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/plain, */*",
+        UntClsfCd: "1000",
+        Origin: BASE,
+        Referer: PAGE,
+      },
+      body: JSON.stringify(body),
+    });
+    let d: { dataList?: Record<string, unknown>[]; caisMessage?: { resultMessage?: string } };
+    try {
+      d = JSON.parse(text);
+    } catch {
+      throw new Error(`세움터 응답이 JSON이 아닙니다: ${text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 80)}`);
+    }
+    if (!Array.isArray(d.dataList)) throw new Error(`세움터 목록이 없습니다(${stat}): ${d.caisMessage?.resultMessage ?? "응답 형식이 바뀜"}`);
+    const out = new Map<string, EaisItem>();
+    for (const r of d.dataList) {
+      const it = toEaisItem(r, stat);
+      if (it) out.set(it.seq, it);
+    }
+    return [...out.values()];
+  }
+}
+
+/** 세움터 화면 주소(공고별 주소가 없어 목록 화면으로 건다) */
+export const EAIS_PAGE = PAGE;

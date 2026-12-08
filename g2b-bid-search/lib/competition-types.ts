@@ -8,7 +8,7 @@ export interface CompetitionQuery {
   method: string; // 공모방식 (일반/제안/2단계 …)
   usage: string; // 건축물 주용도
   sido: string; // 위치 시도
-  source: "" | "hub" | "g2b";
+  source: "" | "hub" | "eais" | "g2b";
   from: string; // 공고일 YYYY-MM-DD
   to: string;
   page: number;
@@ -16,7 +16,7 @@ export interface CompetitionQuery {
 
 export interface CompetitionItem {
   id: string;
-  source: "hub" | "g2b";
+  source: "hub" | "eais" | "g2b";
   pbp_no: string; // 건축HUB 공고번호 또는 나라장터 공고번호
   cycl: string;
   title: string;
@@ -41,6 +41,7 @@ export interface CompetitionItem {
   juror_names: string | null; // 목록용 (쉼표로 이은 이름)
   winner_company: string | null; // 1등(당선작) 업체
   url: string;
+  link_url: string | null; // 발주기관 공고 원문(세움터)
 }
 
 export interface CompetitionListResult {
@@ -90,13 +91,16 @@ export interface JurorHistory {
 }
 
 export const STATUS_LABEL = { ongoing: "진행중", done: "완료" } as const;
-export const SOURCE_LABEL = { hub: "건축HUB", g2b: "나라장터" } as const;
+export const SOURCE_LABEL = { hub: "건축HUB", eais: "세움터", g2b: "나라장터" } as const;
 
 /** 건축HUB 설계공모 상세 화면 (로그인 없이 열림). 결과가 나온 공모는 결과 화면(detailMode=I) */
 export const hubDetailUrl = (pbpNo: string, cycl: string | number, result = false) =>
   `https://www.hub.go.kr/portal/dps/dpr/idx-dpr-selectDprDesignDtlInfo.do?designPbpNo=${encodeURIComponent(pbpNo)}&cycl=${cycl}&detailMode=${
     result ? "I" : "C"
   }`;
+
+/** 세움터 공공건축 설계공모 목록 화면 (공고별 주소가 없음) */
+export const EAIS_LIST_URL = "https://www.eais.go.kr/moct/awp/aia01/AWPAIA01L01";
 
 /** 나라장터 공고 상세 */
 export const g2bNoticeUrl = (no: string, ord: string) => `https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=${no}&bidPbancOrd=${ord}`;
