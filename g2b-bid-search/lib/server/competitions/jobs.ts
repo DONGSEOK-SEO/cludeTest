@@ -40,6 +40,33 @@ export function titleKey(t: string) {
     .replace(/[^0-9A-Za-z가-힣]/g, "");
 }
 
+/** 공고명 비교용 느슨한 열쇠: 학교급 줄임말·흔한 사업 수식어를 맞춰 "진광중학교 … 그린스마트 미래학교 개축"과 "진광중 … 개축공사"가 같아지게 한다 */
+export function looseKey(t: string) {
+  return titleKey(
+    t
+      .replace(/&middot;/g, "·")
+      .replace(/초등학교/g, "초")
+      .replace(/중학교/g, "중")
+      .replace(/고등학교/g, "고")
+      .replace(/여자/g, "여")
+      .replace(/그린\s*스마트|미래\s*학교|공간\s*재\s*구조화|기본\s*및\s*실시|증\s*개축|증축|개축|리모델링|대수선|세부|기본|실시/g, ""),
+  );
+}
+
+function trigrams(k: string) {
+  const s = new Set<string>();
+  for (let i = 0; i + 3 <= k.length; i++) s.add(k.slice(i, i + 3));
+  return s;
+}
+
+/** 두 느슨한 열쇠가 같은 공모인가: 앞 2글자(보통 지역·학교 이름)가 같고, 짧은 쪽 3글자 조각의 75% 이상이 겹침 */
+function looseSame(a: { lk: string; tg: Set<string> }, b: { lk: string; tg: Set<string> }) {
+  if (a.lk.length < 4 || b.lk.length < 4 || a.lk.slice(0, 2) !== b.lk.slice(0, 2)) return false;
+  let c = 0;
+  for (const x of a.tg) if (b.tg.has(x)) c++;
+  return c >= 3 && c / Math.min(a.tg.size, b.tg.size) >= 0.75;
+}
+
 interface Stored {
   id: string;
   step: string | null;
@@ -137,9 +164,10 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
   return uniq.length;
 }
 
-/** 설계공모 자체가 아닌 공고: 공모 관리(운영) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행 */
-const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행/;
-const IS_COMPETITION = /설계\s*공모|제안\s*공모/;
+/** 설계공모 자체가 아닌 공고: 공모 관리(운영·위탁) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행, 전산 유지보수 제안공모 */
+const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어/;
+/** 공고명만으로 인정할 때: "제안공모"는 전산·용역 제안서 공모에도 쓰여서 건축 낱말이 같이 있어야 한다 */
+const isCompetitionTitle = (t: string) => /설계\s*공모/.test(t) || (/제안\s*공모/.test(t) && /설계|건축|건립|신축|증축|개축|리모델링|센터|청사|학교|시설/.test(t));
 
 const SIDO_FULL: Record<string, string> = {
   서울: "서울특별시",
@@ -201,7 +229,7 @@ async function collectG2bHub(hub: HubClient, days: number) {
   const found = new Map<string, BpiItem>();
   for (const kw of ["설계공모", "제안공모"]) {
     for (const it of await hub.searchBpi(kw, from, to)) {
-      if (!IS_COMPETITION.test(it.title) || NOT_COMPETITION.test(it.title)) continue;
+      if (!isCompetitionTitle(it.title) || NOT_COMPETITION.test(it.title)) continue;
       const cur = found.get(it.no);
       if (!cur || it.ord > cur.ord) found.set(it.no, it);
     }
@@ -242,7 +270,7 @@ async function collectG2bApi(days: number, deadline = Infinity) {
       for (const r of raw) {
         const title = str(r.bidNtceNm);
         const byMethod = /설계\s*공모/.test(str(r.sucsfbidMthdNm));
-        if (!(byMethod || IS_COMPETITION.test(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
+        if (!(byMethod || isCompetitionTitle(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
         const it: BpiItem = {
           no: str(r.bidNtceNo),
           ord: str(r.bidNtceOrd) || "000",
@@ -398,7 +426,8 @@ async function markDuplicates() {
     )
   ).map((r) => {
     const key = titleKey(r.title);
-    return { ...r, key, head: key.slice(0, 8), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
+    const lk = looseKey(r.title);
+    return { ...r, key, head: key.slice(0, 8), lk, tg: trigrams(lk), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
   });
   type Row = (typeof rows)[number];
   const hub = rows.filter((r) => r.source === "hub");
@@ -415,6 +444,9 @@ async function markDuplicates() {
             (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 60 * 86400_000) &&
             (h.key.includes(r.head) || r.key.includes(h.head)),
         )?.id ?? null);
+  // 나라장터 공고명은 세움터·건축HUB와 표기가 자주 달라서("화성소방서 마도119…" ↔ "화성 마도119…") 못 찾으면 느슨하게 한 번 더 본다
+  const findLoose = (pool: Row[], r: Row) =>
+    pool.find((h) => (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 75 * 86400_000) && looseSame(h, r))?.id ?? null;
   let eaisInHub = 0;
   for (const e of eais) {
     const t = find(hub, e);
@@ -431,7 +463,7 @@ async function markDuplicates() {
     if (t) repeated++;
     else {
       keeper.set(key, g.id);
-      t = find(hub, g) ?? find(eaisShown, g);
+      t = find(hub, g) ?? find(eaisShown, g) ?? findLoose(hub, g) ?? findLoose(eaisShown, g);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
