@@ -6,6 +6,7 @@
 // 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
 import { createHash } from "node:crypto";
+import { docText, extractJurors } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
@@ -38,6 +39,33 @@ export function titleKey(t: string) {
     .replace(/\([^)]*\)|\[[^\]]*\]|「|」|『|』/g, "")
     .replace(/설계공모|제안공모|건축설계|설계용역|공모|공고|건축|설계|용역|사업|공사|신축|건립|조성|재공고|긴급|일반|제안/g, "")
     .replace(/[^0-9A-Za-z가-힣]/g, "");
+}
+
+/** 공고명 비교용 느슨한 열쇠: 학교급 줄임말·흔한 사업 수식어를 맞춰 "진광중학교 … 그린스마트 미래학교 개축"과 "진광중 … 개축공사"가 같아지게 한다 */
+export function looseKey(t: string) {
+  return titleKey(
+    t
+      .replace(/&middot;/g, "·")
+      .replace(/초등학교/g, "초")
+      .replace(/중학교/g, "중")
+      .replace(/고등학교/g, "고")
+      .replace(/여자/g, "여")
+      .replace(/그린\s*스마트|미래\s*학교|공간\s*재\s*구조화|기본\s*및\s*실시|증\s*개축|증축|개축|리모델링|대수선|세부|기본|실시/g, ""),
+  );
+}
+
+function trigrams(k: string) {
+  const s = new Set<string>();
+  for (let i = 0; i + 3 <= k.length; i++) s.add(k.slice(i, i + 3));
+  return s;
+}
+
+/** 두 느슨한 열쇠가 같은 공모인가: 앞 2글자(보통 지역·학교 이름)가 같고, 짧은 쪽 3글자 조각의 75% 이상이 겹침 */
+function looseSame(a: { lk: string; tg: Set<string> }, b: { lk: string; tg: Set<string> }) {
+  if (a.lk.length < 4 || b.lk.length < 4 || a.lk.slice(0, 2) !== b.lk.slice(0, 2)) return false;
+  let c = 0;
+  for (const x of a.tg) if (b.tg.has(x)) c++;
+  return c >= 3 && c / Math.min(a.tg.size, b.tg.size) >= 0.75;
 }
 
 interface Stored {
@@ -137,9 +165,10 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
   return uniq.length;
 }
 
-/** 설계공모 자체가 아닌 공고: 공모 관리(운영) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행 */
-const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행/;
-const IS_COMPETITION = /설계\s*공모|제안\s*공모/;
+/** 설계공모 자체가 아닌 공고: 공모 관리(운영·위탁) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행, 전산 유지보수 제안공모 */
+const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어/;
+/** 공고명만으로 인정할 때: "제안공모"는 전산·용역 제안서 공모에도 쓰여서 건축 낱말이 같이 있어야 한다 */
+const isCompetitionTitle = (t: string) => /설계\s*공모/.test(t) || (/제안\s*공모/.test(t) && /설계|건축|건립|신축|증축|개축|리모델링|센터|청사|학교|시설/.test(t));
 
 const SIDO_FULL: Record<string, string> = {
   서울: "서울특별시",
@@ -162,17 +191,20 @@ const SIDO_FULL: Record<string, string> = {
   제주: "제주특별자치도",
 };
 
-async function upsertG2b(items: BpiItem[]) {
+type G2bItem = BpiItem & { files?: { name: string; url: string }[] };
+
+async function upsertG2b(items: G2bItem[]) {
   if (!items.length) return;
   const todayIso = dash(todayKst());
   await q(
-    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, construct_cost, notice_at, notice_date, submit_end, status)
-     SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.post, t.post::date, t.close, t.status
-       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[])
-            AS t(no, ord, title, org, loc, sido, price, post, close, status)
+    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, location, sido, construct_cost, notice_at, notice_date, submit_end, status, files)
+     SELECT 'g2b', t.no, t.ord, t.title, t.org, t.loc, t.sido, t.price, t.post, t.post::date, t.close, t.status, t.files::jsonb
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::text[], $9::text[], $10::text[], $11::text[])
+            AS t(no, ord, title, org, loc, sido, price, post, close, status, files)
      ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, org_name=COALESCE(EXCLUDED.org_name, competitions.org_name),
        location=COALESCE(EXCLUDED.location, competitions.location), sido=COALESCE(EXCLUDED.sido, competitions.sido),
-       construct_cost=COALESCE(EXCLUDED.construct_cost, competitions.construct_cost), submit_end=EXCLUDED.submit_end, status=EXCLUDED.status, fetched_at=now()`,
+       construct_cost=COALESCE(EXCLUDED.construct_cost, competitions.construct_cost), submit_end=EXCLUDED.submit_end, status=EXCLUDED.status,
+       files=COALESCE(EXCLUDED.files, competitions.files), fetched_at=now()`,
     [
       items.map((i) => i.no),
       items.map((i) => i.ord),
@@ -184,6 +216,7 @@ async function upsertG2b(items: BpiItem[]) {
       items.map((i) => i.postDate),
       items.map((i) => i.closeDate),
       items.map((i) => (i.closeDate && i.closeDate.slice(0, 10) >= todayIso ? "ongoing" : "done")),
+      items.map((i) => (i.files?.length ? JSON.stringify(i.files) : null)),
     ],
   );
   // 정정공고로 차수가 바뀌면 예전 차수 행은 지운다
@@ -201,7 +234,7 @@ async function collectG2bHub(hub: HubClient, days: number) {
   const found = new Map<string, BpiItem>();
   for (const kw of ["설계공모", "제안공모"]) {
     for (const it of await hub.searchBpi(kw, from, to)) {
-      if (!IS_COMPETITION.test(it.title) || NOT_COMPETITION.test(it.title)) continue;
+      if (!isCompetitionTitle(it.title) || NOT_COMPETITION.test(it.title)) continue;
       const cur = found.get(it.no);
       if (!cur || it.ord > cur.ord) found.set(it.no, it);
     }
@@ -221,7 +254,7 @@ async function collectG2bHub(hub: HubClient, days: number) {
 async function collectG2bApi(days: number, deadline = Infinity) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
   const today = todayKst();
-  const found = new Map<string, BpiItem>();
+  const found = new Map<string, G2bItem>();
   let calls = 0;
   let stopped = false;
   // 최근 구간부터 받고 구간마다 바로 넣는다(시간이 모자라 끊겨도 받은 만큼은 남는다)
@@ -242,8 +275,14 @@ async function collectG2bApi(days: number, deadline = Infinity) {
       for (const r of raw) {
         const title = str(r.bidNtceNm);
         const byMethod = /설계\s*공모/.test(str(r.sucsfbidMthdNm));
-        if (!(byMethod || IS_COMPETITION.test(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
-        const it: BpiItem = {
+        if (!(byMethod || isCompetitionTitle(title)) || NOT_COMPETITION.test(title) || /취소/.test(str(r.ntceKindNm))) continue;
+        const files: { name: string; url: string }[] = [];
+        for (let k = 1; k <= 10; k++) {
+          const url = str(r[`ntceSpecDocUrl${k}`]);
+          if (url) files.push({ name: str(r[`ntceSpecFileNm${k}`]) || `첨부파일 ${k}`, url });
+        }
+        const it: G2bItem = {
+          files,
           no: str(r.bidNtceNo),
           ord: str(r.bidNtceOrd) || "000",
           title,
@@ -261,6 +300,66 @@ async function collectG2bApi(days: number, deadline = Infinity) {
     await upsertG2b([...found.values()].filter((it) => !before.has(it.no)));
   }
   return { found: found.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
+}
+
+/** 첨부파일 하나 받기(나라장터 공개 다운로드 주소). 20MB 넘거나 20초 넘으면 버린다 */
+async function download(url: string): Promise<Buffer | null> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!res.ok) return null;
+  const len = Number(res.headers.get("content-length") ?? 0);
+  if (len > 20_000_000) return null;
+  const buf = Buffer.from(await res.arrayBuffer());
+  return buf.length > 20_000_000 ? null : buf;
+}
+
+/**
+ * 나라장터에서만 나온 설계공모의 심사위원: 첨부된 공고문·지침서(hwp·hwpx)에서 "심사위원 명단" 표를 읽는다.
+ * 명단을 제출 마감일에 공개하는 공모도 있어서, 못 찾은 진행중 공모는 3일마다 다시 본다.
+ */
+async function collectG2bJurors(deadline: number) {
+  const rows = await q<{ id: string; files: { name: string; url: string }[] }>(
+    `SELECT c.id, c.files FROM competitions c
+      WHERE c.source='g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)
+        AND (c.detail_at IS NULL OR (c.status='ongoing' AND c.detail_at < now() - interval '3 days'))
+      ORDER BY c.notice_date DESC NULLS LAST LIMIT 200`,
+  );
+  let checked = 0;
+  let filled = 0;
+  let downloads = 0;
+  const errors: string[] = [];
+  for (const r of rows) {
+    if (Date.now() > deadline) break;
+    // 심사 지침·명단 → 지침서 → 공고문 순으로, hwp·hwpx만
+    const rank = (n: string) => (/명단|심사/.test(n) ? 0 : /지침/.test(n) ? 1 : 2);
+    const cands = r.files.filter((f) => /\.hwpx?$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name)).sort((a, b) => rank(a.name) - rank(b.name));
+    let jurors: ReturnType<typeof extractJurors> = [];
+    for (const f of cands.slice(0, 4)) {
+      if (Date.now() > deadline) break;
+      try {
+        downloads++;
+        const buf = await download(f.url);
+        const text = buf ? docText(f.name, buf) : null;
+        if (text) jurors = extractJurors(text);
+      } catch (e) {
+        errors.push(`${r.id} ${f.name}: ${(e as Error).message}`);
+      }
+      if (jurors.length) break;
+    }
+    if (jurors.length) {
+      const idOf = await jurorIds(jurors.map((j) => j.name));
+      await q(
+        `INSERT INTO competition_jurors (competition_id, judge_no, name, org, reserve, ord)
+         SELECT $1, t.no, t.name, t.org, t.res, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::int[]) AS t(no, name, org, res, ord)
+         ON CONFLICT DO NOTHING`,
+        [r.id, jurors.map((j) => idOf(j.name)), jurors.map((j) => j.name), jurors.map((j) => j.org), jurors.map((j) => j.reserve), jurors.map((_, i) => i)],
+      );
+      filled++;
+    }
+    await q(`UPDATE competitions SET detail_at = now() WHERE id = $1`, [r.id]);
+    checked++;
+  }
+  return { checked, filled, downloads, queued: rows.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
 /** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
@@ -398,7 +497,8 @@ async function markDuplicates() {
     )
   ).map((r) => {
     const key = titleKey(r.title);
-    return { ...r, key, head: key.slice(0, 8), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
+    const lk = looseKey(r.title);
+    return { ...r, key, head: key.slice(0, 8), lk, tg: trigrams(lk), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
   });
   type Row = (typeof rows)[number];
   const hub = rows.filter((r) => r.source === "hub");
@@ -415,6 +515,9 @@ async function markDuplicates() {
             (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 60 * 86400_000) &&
             (h.key.includes(r.head) || r.key.includes(h.head)),
         )?.id ?? null);
+  // 나라장터 공고명은 세움터·건축HUB와 표기가 자주 달라서("화성소방서 마도119…" ↔ "화성 마도119…") 못 찾으면 느슨하게 한 번 더 본다
+  const findLoose = (pool: Row[], r: Row) =>
+    pool.find((h) => (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 75 * 86400_000) && looseSame(h, r))?.id ?? null;
   let eaisInHub = 0;
   for (const e of eais) {
     const t = find(hub, e);
@@ -431,7 +534,7 @@ async function markDuplicates() {
     if (t) repeated++;
     else {
       keeper.set(key, g.id);
-      t = find(hub, g) ?? find(eaisShown, g);
+      t = find(hub, g) ?? find(eaisShown, g) ?? findLoose(hub, g) ?? findLoose(eaisShown, g);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
@@ -467,6 +570,7 @@ export async function runCollect({
   g2bApiDays = 14,
   fullList = false,
   skipHub = false,
+  skipEais = false,
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -476,7 +580,7 @@ export async function runCollect({
   let ok = true;
   // 세움터(가장 많은 출처)는 빠르니(요청 5번) 먼저 받는다. 건축HUB가 막혀도 세움터·나라장터는 계속 받는다
   try {
-    summary.eais = await collectEais();
+    summary.eais = skipEais ? { skipped: "세움터 건너뜀" } : await collectEais();
   } catch (e) {
     ok = false;
     summary.eais = { error: (e as Error).message };
@@ -580,7 +684,7 @@ export async function runCollect({
     }
   } else g2b.hub = { skipped: "시간 부족" };
   try {
-    g2b.api = await collectG2bApi(g2bApiDays, started + budgetMs - 15_000);
+    g2b.api = g2bApiDays > 0 ? await collectG2bApi(g2bApiDays, started + budgetMs - 15_000) : { skipped: "요청" };
   } catch (e) {
     ok = false;
     g2b.api = { error: (e as Error).message };
@@ -591,6 +695,13 @@ export async function runCollect({
   } catch (e) {
     ok = false;
     summary.dedup = { error: (e as Error).message };
+  }
+  // 나라장터에서만 나온 공모의 심사위원(첨부 공고문). 남은 시간만큼, 못 한 것은 다음 실행에서
+  try {
+    g2b.jurors = await collectG2bJurors(started + budgetMs - 5_000);
+  } catch (e) {
+    ok = false;
+    g2b.jurors = { error: (e as Error).message };
   }
   summary.g2b = g2b;
   summary.calls = hub.calls;

@@ -582,7 +582,11 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
           </p>
         </details>
       )}
-      {it.source === "g2b" && <div className="small muted">나라장터 공고는 공고 목록 정보만 있습니다. 심사위원·일정은 원문 공고문에서 확인하세요.</div>}
+      {it.source === "g2b" && (
+        <div className="small muted">
+          나라장터 공고는 공고 목록 정보와, 첨부된 공고문·지침서에 실린 심사위원 명단만 있습니다(명단을 늦게 공개하는 공모는 비어 있을 수 있음). 일정은 원문 공고문에서 확인하세요.
+        </div>
+      )}
       {it.source === "eais" && (
         <div className="small muted">
           세움터 공공건축 설계공모 정보입니다. 심사위원은 이름만 공개돼 소속을 알 수 없고, 같은 이름은 한 사람으로 셉니다.{" "}
