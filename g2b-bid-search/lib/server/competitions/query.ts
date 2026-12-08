@@ -15,6 +15,16 @@ import { q } from "../db";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const PAGE_SIZE = 50;
 export const EXPORT_LIMIT = 5000;
+// 나중에 더한 열(link_url)이 아직 없는 DB에서도 조회가 되게, 인스턴스마다 처음 한 번 열을 붙인다(이미 있으면 아무 일도 안 함)
+let columnsReady: Promise<unknown> | null = null;
+function ready() {
+  columnsReady ??= q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT`).catch((e) => {
+    columnsReady = null;
+    throw e;
+  });
+  return columnsReady;
+}
+
 const like = (v: string) => `%${v.replace(/[%_\\]/g, "\\$&")}%`;
 
 export function parseQuery(p: URLSearchParams): CompetitionQuery {
@@ -76,6 +86,7 @@ const withUrl = (r: Row): CompetitionItem => ({
 const ORDER = "c.notice_date DESC NULLS LAST, c.id DESC";
 
 export async function listCompetitions(f: CompetitionQuery): Promise<CompetitionListResult> {
+  await ready();
   const w = where(f);
   const [rows, [cnt], methods, usages, sidos, last] = await Promise.all([
     q<Row>(`SELECT ${COLS} FROM competitions c WHERE ${w.sql} ORDER BY ${ORDER} LIMIT ${PAGE_SIZE} OFFSET ${(f.page - 1) * PAGE_SIZE}`, w.params),
@@ -101,12 +112,14 @@ export async function listCompetitions(f: CompetitionQuery): Promise<Competition
 }
 
 export async function exportCompetitions(f: CompetitionQuery) {
+  await ready();
   const w = where(f);
   const rows = await q<Row>(`SELECT ${COLS} FROM competitions c WHERE ${w.sql} ORDER BY ${ORDER} LIMIT ${EXPORT_LIMIT + 1}`, w.params);
   return { rows: rows.slice(0, EXPORT_LIMIT).map(withUrl), truncated: rows.length > EXPORT_LIMIT, limit: EXPORT_LIMIT };
 }
 
 export async function competitionDetail(id: string): Promise<CompetitionDetail | null> {
+  await ready();
   if (!/^\d{1,18}$/.test(id)) return null;
   const [item] = await q<Row & { purpose: string | null; dept: string | null; schedule: { name: string; date: string }[] | null }>(
     `SELECT ${COLS}, c.purpose, c.dept, c.schedule FROM competitions c WHERE c.id = $1`,
@@ -132,6 +145,7 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
 
 /** 심사위원 한 명이 이 DB에서 심사한 공모 목록 */
 export async function jurorHistory(judgeNo: string): Promise<JurorHistory | null> {
+  await ready();
   if (!/^[0-9a-fA-F-]{8,64}$/.test(judgeNo)) return null;
   const rows = await q<Row & { reserve: boolean; j_name: string; j_org: string | null; j_position: string | null; j_fields: string[] | null }>(
     `SELECT ${COLS}, j.reserve, j.name AS j_name, j.org AS j_org, j.position AS j_position, j.fields AS j_fields
