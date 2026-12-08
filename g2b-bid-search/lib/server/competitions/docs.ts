@@ -213,7 +213,10 @@ const NOT_NAME = new Set(
   "구분 성명 소속 비고 분야 연번 순번 예비 위원 위원장 내용 일정 기타 소계 합계 직위 직책 교수 대표 소장 건축사 공무원 성별 구조 조경 계획 도시 설비 전기 토목 소방 기계 실내 전문 전문가 건축계획 건축설계 시공 주소 연락처 이름 성함 공개 명단 심사 심사위원 기술 운영 간사 발주처 발주기관 민간 내부 외부 학계 업계 공공 부교수 정교수 조교수 대학원 이사 원장 회장 실장 부장 과장 팀장 국장 차장 주무관 사무관 서기관 상임 비상임 당연직 위촉직 금지 제출 접수 신청 결과 발표 전원 과반 결원 대체 순서 가나다 위촉 확정 구성 해당 기피 회피 제척 평가 투표 공모 공모안 참가 응모".split(" "),
 );
 const ORG_RE = /대학|건축|사무소|청$|시$|도$|군$|구청|공사$|공단|연구|ENG|엔지니어링|㈜|\(주\)|\(유\)|\(사\)|학과|학부|센터|협회|재단|디자인|주식회사|청사|위원회|국$|과$|부$|원$|소$|처$|실$/;
-const STOP_RE = /기술\s*검토\s*위원|기술\s*위원|운영\s*위원|간사|\[별표|별표\s*\d|평가\s*주안|심사\s*기준|붙임\s*\d/;
+const STOP_RE = /기술\s*검토\s*위원|기술\s*위원|운영\s*위원|간사|\[별표|별표\s*\d|평가\s*(?:주안|항목|분야|기준)|심사\s*(?:기준|항목)|붙임\s*\d|배\s*점|감점|공통\s*사항|세부\s*사항/;
+const REGION = new Set("서울 부산 대구 인천 광주 대전 울산 세종 경기 강원 충북 충남 전북 전남 경북 경남 제주 경상 전라 충청 전남광주".split(" "));
+/** 이름이 아닌 낱말 꼴: 직위, 학교 줄임(○○대), 표 머리·평가 낱말 */
+const NOT_NAME_RE = /(?:실장|과장|팀장|국장|부장|원장|처장|교수|사항|기준|항목|분야|위반|심사|검토|상한|비중|배점|감점|대)$|및/;
 
 const FIELD_RE = /^(?:건축|구조|조경|도시|설비|전기|토목|소방|기계|실내|인테리어|환경|교통|건축계획|건축설계|건축구조|건축시공|도시계획|도시설계|조경설계|전문분야|분야)$/;
 
@@ -222,7 +225,7 @@ function nameOf(cell: string, strict = true): string | null {
   const c = cell.trim();
   if (!/^[가-힣](?:\s?[가-힣]){1,3}$/.test(c)) return null;
   const n = c.replace(/\s/g, "");
-  if (n.length < 2 || n.length > 4 || NOT_NAME.has(n) || FIELD_RE.test(n) || ORG_RE.test(n)) return null;
+  if (n.length < 2 || n.length > 4 || NOT_NAME.has(n) || REGION.has(n) || FIELD_RE.test(n) || ORG_RE.test(n) || (n.length >= 3 && NOT_NAME_RE.test(n))) return null;
   if (strict && !SURNAMES.has(n[0])) return null;
   return n;
 }
@@ -236,6 +239,7 @@ function scan(lines: string[], from: number): DocJuror[] {
   const out: DocJuror[] = [];
   let reserveMode = false;
   let header = false; // "성명" 머리를 봤는가
+  let orgAfter: boolean | null = null; // 소속 칸이 이름 칸 뒤에 있는가(머리로 판단)
   for (let i = from; i < Math.min(lines.length, from + 70); i++) {
     const line = lines[i].trim();
     if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line))) break;
@@ -243,6 +247,15 @@ function scan(lines: string[], from: number): DocJuror[] {
     const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
     if (cells.some((c) => /^성\s*명$|^성\s*함$|^이\s*름$/.test(c))) {
       header = true;
+      // 한 행에 머리가 다 있으면(hwpx) 소속이 이름 뒤인지 여기서 안다
+      const ni = cells.findIndex((c) => /^성\s*명$|^성\s*함$|^이\s*름$/.test(c));
+      const oi = cells.findIndex((c) => /^소\s*속/.test(c));
+      if (oi >= 0) orgAfter = oi > ni;
+      continue;
+    }
+    if (cells.length === 1 && /^소\s*속/.test(cells[0])) {
+      // hwp: 머리 칸이 한 줄씩. "성명" 다음에 "소속"이 오면 각 행도 이름 다음 줄이 소속
+      orgAfter = header;
       continue;
     }
     const strict = !header;
@@ -262,6 +275,14 @@ function scan(lines: string[], from: number): DocJuror[] {
       for (let k = 1; k <= 2 && i + k < lines.length; k++) {
         if (nameOf(lines[i + k], strict)) break;
         if (/예비/.test(lines[i + k])) rowReserve = true;
+      }
+      if (orgAfter === true && i + 1 < lines.length) {
+        // 머리가 "성명 → 소속" 순서면 다음 줄은 (짧은 회사 이름이라도) 소속 칸이다. 이름으로 다시 읽지 않게 건너뛴다
+        const next = lines[i + 1].trim();
+        const isOrg = next && !/^\d+$|^예비/.test(next) && next.length <= 60;
+        out.push({ name: n, org: isOrg ? next : null, reserve: reserveMode || rowReserve });
+        if (isOrg) i++;
+        continue;
       }
       out.push({ name: n, org: orgOf(lines[i + 1]) ?? orgOf(lines[i - 1]), reserve: reserveMode || rowReserve });
     }

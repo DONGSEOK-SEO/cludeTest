@@ -571,6 +571,7 @@ export async function runCollect({
   fullList = false,
   skipHub = false,
   skipEais = false,
+  rereadG2bJurors = false,
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -698,6 +699,11 @@ export async function runCollect({
   }
   // 나라장터에서만 나온 공모의 심사위원(첨부 공고문). 남은 시간만큼, 못 한 것은 다음 실행에서
   try {
+    if (rereadG2bJurors) {
+      // 명단 읽는 규칙을 고친 뒤 다시 읽을 때: 첨부에서 읽은 명단(나라장터 행)만 지우고 처음부터
+      await q(`DELETE FROM competition_jurors j USING competitions c WHERE c.id = j.competition_id AND c.source = 'g2b'`);
+      await q(`UPDATE competitions SET detail_at = NULL WHERE source = 'g2b'`);
+    }
     g2b.jurors = await collectG2bJurors(started + budgetMs - 5_000);
   } catch (e) {
     ok = false;
