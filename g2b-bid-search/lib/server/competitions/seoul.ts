@@ -110,13 +110,14 @@ export function parseJurors(html: string) {
 export class SeoulClient {
   calls = 0;
 
+  // 상세 조각(.ajax)은 Accept 에 따라 HTML 또는 JSON을 준다. 화면과 같은 HTML을 받아 읽는다(대표 PC 시험 2026-12-09)
   private async post(path: string, body: unknown) {
     this.calls++;
     const res = await fetch(`${BASE}${path}`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=UTF-8",
-        Accept: "application/json, text/html",
+        Accept: path.endsWith(".ajax") ? "text/html, */*; q=0.01" : "application/json",
         "X-Requested-With": "XMLHttpRequest",
         "User-Agent": UA,
         Referer: `${BASE}/view/viewListCptt.do`,
