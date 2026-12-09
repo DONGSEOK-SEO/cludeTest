@@ -11,7 +11,7 @@ import { docText, extractInfo, extractJurors, orgsForNames, pdfText, type DocInf
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
-import { callAll, str, num as g2bNum } from "../g2b";
+import { callAll, callPage, str, num as g2bNum } from "../g2b";
 import { EAIS_TABS, EaisClient, eaisFileUrl, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
@@ -312,7 +312,7 @@ async function collectG2bApi(days: number, deadline = Infinity) {
 }
 
 /** 첨부파일 하나 받기(나라장터 공개 다운로드 주소). 20MB 넘거나 20초 넘으면 버린다 */
-async function download(url: string): Promise<Buffer | null> {
+export async function download(url: string): Promise<Buffer | null> {
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { "User-Agent": "Mozilla/5.0" } });
   if (!res.ok) return null;
   const len = Number(res.headers.get("content-length") ?? 0);
@@ -533,14 +533,41 @@ async function applyEaisDocJurors(ids: string[]) {
   );
 }
 
+type DocFile = { name: string; url: string };
+export const G2B_NO = /R\d{2}[A-Z]{2}\d{8}/;
+
+/** 나라장터 공고번호로 첨부(공고문·지침서·심사지침) 목록. 키가 없거나 못 찾으면 빈 목록 */
+export async function g2bFilesByNo(no: string): Promise<DocFile[]> {
+  if (!process.env.DATA_GO_KR_KEY?.trim()) return [];
+  const r = await callPage("bid", "getBidPblancListInfoServc02", { inqryDiv: "2", bidNtceNo: no, numOfRows: "20", pageNo: "1" });
+  const row = [...r.items].sort((x, y) => str(y.bidNtceOrd).localeCompare(str(x.bidNtceOrd)))[0];
+  if (!row) return [];
+  const files: DocFile[] = [];
+  for (let k = 1; k <= 10; k++) {
+    const url = str(row[`ntceSpecDocUrl${k}`]);
+    if (url) files.push({ name: str(row[`ntceSpecFileNm${k}`]) || `첨부파일 ${k}`, url });
+  }
+  return files;
+}
+
+/** 명단이 있을 만한 나라장터 첨부만, 심사 지침 → 지침서 → 공고문 순 */
+export const rosterFiles = (files: DocFile[]) => {
+  const rank = (n: string) => (/심사|명단/.test(n) ? 0 : /지침/.test(n) ? 1 : 2);
+  return files.filter((f) => /\.(hwpx?|pdf)$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name)).sort((a, b) => rank(a.name) - rank(b.name));
+};
+
 /**
- * 세움터 공모의 심사위원 소속: 세움터 목록은 이름만 주므로 첨부 공고서(→ 지침서) pdf의 명단 표에서 소속·예비 여부를 읽는다.
- * 스코어러도 "공고문 및 지침서 기재 기준"으로 센다. 최근 공고부터, 남은 시간만큼 하고 못 한 것은 다음 실행에서.
- * 명단을 못 찾은 진행중 공모는 3일마다 다시 본다(명단을 나중에 올리는 곳이 있음).
+ * 세움터 공모의 심사위원 소속: 세움터 목록은 이름만 주므로 문서의 명단 표에서 소속·예비 여부를 읽는다.
+ * 스코어러도 "공고문 및 지침서 기재 기준"으로 센다. 읽는 차례:
+ *  1) 같은 공모의 나라장터 행(중복으로 숨긴 g2b 행)의 첨부 — 조달청 대행 공모는 명단이 나라장터의 '공모 심사 및 공모안 작성지침'에만 있다
+ *  2) 세움터 첨부 공고서·지침서 pdf. 받은 파일 이름에 나라장터 공고번호(R26DC…)가 있으면 그 번호로 나라장터 첨부를 찾아 읽는다(조달청 키 필요)
+ * 최근 공고부터, 남은 시간만큼 하고 못 한 것은 다음 실행에서. 명단을 못 찾은 진행중 공모는 3일마다 다시 본다.
  */
 export async function collectEaisDocs(deadline: number, limit = 300) {
-  const rows = await q<{ id: string; files: { name: string; url: string }[]; names: string[] }>(
-    `SELECT c.id, c.files, array_agg(j.name ORDER BY j.ord) AS names
+  const rows = await q<{ id: string; files: DocFile[]; names: string[]; g2b_files: DocFile[] | null }>(
+    `SELECT c.id, c.files, array_agg(j.name ORDER BY j.ord) AS names,
+            (SELECT g.files FROM competitions g WHERE g.dup_of = c.id AND g.source = 'g2b' AND g.files IS NOT NULL
+              ORDER BY g.cycl DESC LIMIT 1) AS g2b_files
        FROM competitions c JOIN competition_jurors j ON j.competition_id = c.id
       WHERE c.source = 'eais' AND c.dup_of IS NULL AND c.files IS NOT NULL
         AND (c.docs_at IS NULL OR (c.status = 'ongoing' AND c.docs_at < now() - interval '3 days'
@@ -555,21 +582,46 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
   let checked = 0;
   let withOrg = 0;
   let orgs = 0;
+  let fromG2b = 0;
   const errors: string[] = [];
   const done: string[] = [];
   for (const r of rows) {
     if (Date.now() > deadline) break;
     let found: DocJuror[] = r.names.map((name) => ({ name, org: null, reserve: false }));
+    const merge = (text: string | null) => {
+      if (!text) return 0;
+      const read = orgsForNames(text, r.names);
+      found = found.map((j, k) => (j.org ? j : read[k].org ? read[k] : j));
+      return read.filter((j) => j.org).length;
+    };
+    const readG2b = async (files: DocFile[]) => {
+      for (const f of rosterFiles(files).slice(0, 3)) {
+        if (Date.now() > deadline || found.every((j) => j.org)) return;
+        try {
+          const buf = await download(f.url);
+          if (!buf) continue;
+          if (merge(/\.pdf$/i.test(f.name) ? await pdfText(buf) : docText(f.name, buf))) fromG2b++;
+        } catch (e) {
+          errors.push(`${r.id} 나라장터 ${f.name}: ${(e as Error).message}`);
+        }
+      }
+    };
+    let triedG2b = false;
+    if (r.g2b_files?.length) {
+      triedG2b = true;
+      await readG2b(r.g2b_files);
+    }
     for (const f of r.files.slice(0, 2)) {
       if (Date.now() > deadline || found.every((j) => j.org)) break;
       try {
         const got = await client.file(f.url);
         if (!got) continue;
-        const text = /\.pdf$/i.test(got.name) || got.buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(got.buf) : docText(got.name, got.buf);
-        if (!text) continue;
-        const read = orgsForNames(text, r.names);
-        // 앞 파일에서 찾은 소속이 우선, 못 찾은 사람만 다음 파일 값으로
-        found = found.map((j, k) => (j.org ? j : read[k].org ? read[k] : j));
+        merge(got.buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(got.buf) : docText(got.name, got.buf));
+        const no = got.name.match(G2B_NO)?.[0];
+        if (no && !triedG2b && !found.every((j) => j.org)) {
+          triedG2b = true;
+          await readG2b(await g2bFilesByNo(no));
+        }
       } catch (e) {
         errors.push(`${r.id} ${f.name}: ${(e as Error).message}`);
       }
@@ -585,7 +637,7 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
     checked++;
   }
   await applyEaisDocJurors(done);
-  return { checked, withOrg, orgs, queued: rows.length, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+  return { checked, withOrg, orgs, fromG2b, queued: rows.length, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
 /** 끝난 시각("YYYY-MM-DD HH:MI", KST)이 지났는지 */
