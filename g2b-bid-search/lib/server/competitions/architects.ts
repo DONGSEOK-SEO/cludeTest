@@ -155,10 +155,11 @@ async function lookupAndStore(akey: string, names: string[], designers: string[]
   );
 }
 
-/** 다시 찾을 때: 조회 실패는 하루, 못 찾음·여럿은 30일, 찾은 것은 180일 지나면 */
+/** 다시 찾을 때: 조회 실패는 하루, 여럿은 7일, 못 찾음은 30일, 찾은 것은 180일 지나면 */
 const STALE_SQL = `(o.akey IS NULL
    OR (o.status = 'error' AND o.checked_at < now() - interval '1 day')
-   OR (o.status IN ('none', 'ambiguous') AND o.checked_at < now() - interval '30 days')
+   OR (o.status = 'ambiguous' AND o.checked_at < now() - interval '7 days')
+   OR (o.status = 'none' AND o.checked_at < now() - interval '30 days')
    OR (o.status = 'ok' AND o.checked_at < now() - interval '180 days'))`;
 
 /** 매일 수집 때 남는 시간에 입상 많은 사무소부터 협회 정보를 채운다 */
