@@ -333,7 +333,9 @@ async function collectG2bDocs(deadline: number) {
        FROM competitions c
       WHERE c.source='g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
         AND (c.detail_at IS NULL OR (c.status='ongoing' AND c.detail_at < now() - interval '3 days'
-             AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)))
+             AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id))
+             -- 사업범위를 읽기 전에 공고문을 읽은 공모는 사업범위만 보러 한 번 더(docs_at으로 한 번만)
+             OR (c.arch_act IS NULL AND c.docs_at IS NULL))
       ORDER BY c.notice_date DESC NULLS LAST LIMIT 200`,
   );
   let checked = 0;
@@ -380,7 +382,7 @@ async function collectG2bDocs(deadline: number) {
          method = COALESCE(method, $2), usage = COALESCE($3, usage), scale_m2 = COALESCE($4, scale_m2),
          construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
          reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
-         announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12),
+         announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12), docs_at = now(),
          status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
                        WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
        WHERE id = $1`,
