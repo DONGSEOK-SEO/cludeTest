@@ -2,6 +2,7 @@
 // 본문(선택): {"g2bDays": 90, "g2bApiDays": 14, "skipHub": false}
 // 나라장터 공고만 지난 기간까지 다시 채울 때: {"g2bApiDays": 200, "skipHub": true}
 // 나라장터 심사위원(첨부 공고문)만 이어서 채울 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true}
+// 프로젝트 서울(서울시 공모)만 건너뛸 때: "skipSeoul": true
 // 명단 읽는 규칙을 고친 뒤 처음부터 다시 읽을 때: 위에 "rereadG2bJurors": true 추가(첫 호출에만)
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";
@@ -11,11 +12,11 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   if (!checkSecret(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean };
+  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; skipSeoul?: boolean };
   const g2bDays = Number.isFinite(b.g2bDays) ? Math.min(365, Math.max(7, Number(b.g2bDays))) : 90;
   const g2bApiDays = Number.isFinite(b.g2bApiDays) ? (Number(b.g2bApiDays) <= 0 ? 0 : Math.min(365, Math.max(7, Number(b.g2bApiDays)))) : 14;
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
-    rereadG2bJurors: b.rereadG2bJurors === true,
+    rereadG2bJurors: b.rereadG2bJurors === true, skipSeoul: b.skipSeoul === true,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 207 });
 }

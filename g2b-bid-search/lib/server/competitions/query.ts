@@ -39,7 +39,7 @@ export function parseQuery(p: URLSearchParams): CompetitionQuery {
     method: s("method").slice(0, 40),
     usage: s("usage").slice(0, 40),
     sido: s("sido").slice(0, 40),
-    source: src === "hub" || src === "eais" || src === "g2b" ? src : "",
+    source: src === "hub" || src === "eais" || src === "seoul" || src === "g2b" ? src : "",
     from: ISO.test(s("from")) ? s("from") : "",
     to: ISO.test(s("to")) ? s("to") : "",
     page: Math.max(1, Math.floor(Number(s("page")) || 1)),
@@ -80,6 +80,8 @@ const withUrl = (r: Row): CompetitionItem => ({
       ? hubDetailUrl(r.pbp_no, r.cycl, r.has_result)
       : r.source === "eais"
         ? (r.link_url ?? EAIS_LIST_URL)
+        : r.source === "seoul"
+          ? (r.link_url ?? "https://project.seoul.go.kr/view/viewListCptt.do")
         : g2bNoticeUrl(r.pbp_no, r.cycl),
 });
 

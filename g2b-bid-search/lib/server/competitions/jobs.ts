@@ -13,6 +13,7 @@ import { q } from "../db";
 import { callAll, str, num as g2bNum } from "../g2b";
 import { EAIS_TABS, EaisClient, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
+import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
 
 const sidoOf = (loc: string | null | undefined) => (loc ? loc.trim().split(/\s+/)[0] || null : null);
@@ -515,6 +516,100 @@ async function collectEais() {
   return { listed: perTab, total: all.length, jurorRows: jc.length, winners: won.length, calls: client.calls };
 }
 
+/** 끝난 시각("YYYY-MM-DD HH:MI", KST)이 지났는지 */
+const passedKst = (v: string | null) => {
+  if (!v) return false;
+  const t = new Date(`${v.length > 10 ? v.replace(" ", "T") : `${v}T23:59`}:00+09:00`).getTime();
+  return Number.isFinite(t) && t < Date.now();
+};
+
+/**
+ * 서울시 '프로젝트 서울' 공모. 목록(2회 호출)은 매번, 상세(공모당 3회)는 처음 보는 것·진행 중인데 3일 지난 것만.
+ * 세움터·건축HUB와 겹치는 것은 중복 정리에서 숨긴다(서울에만 있는 공모만 보임).
+ */
+async function collectSeoul(deadline: number) {
+  const client = new SeoulClient();
+  const list = await client.list(100);
+  if (!list.length) throw new Error("프로젝트 서울 목록이 비어 있습니다(화면 구조가 바뀌었을 수 있음).");
+  const stored = new Map(
+    (
+      await q<{ id: string; pbp_no: string; step: string | null; detail_at: string | null }>(
+        `SELECT id, pbp_no, step, detail_at::text FROM competitions WHERE source='seoul'`,
+      )
+    ).map((r) => [r.pbp_no, r]),
+  );
+  // 목록 값부터 넣는다(제목·기관·위치·단계·당선 업체)
+  const ids = await q<{ id: string; pbp_no: string }>(
+    `INSERT INTO competitions (source, pbp_no, cycl, title, org_name, org_type, location, sido, status, step, has_result, link_url)
+     SELECT 'seoul', t.seq, '1', t.title, t.org, '서울시·자치구', t.loc, '서울', t.status, t.step, t.res, t.link
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::boolean[], $8::text[])
+            AS t(seq, title, org, loc, status, step, res, link)
+     ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, org_name=EXCLUDED.org_name, location=EXCLUDED.location,
+       step=EXCLUDED.step, has_result=EXCLUDED.has_result, link_url=EXCLUDED.link_url, fetched_at=now(),
+       status=CASE WHEN EXCLUDED.step = 'CPS4000' THEN 'done' ELSE competitions.status END
+     RETURNING id, pbp_no`,
+    [
+      list.map((i) => i.seq),
+      list.map((i) => i.title),
+      list.map((i) => i.org),
+      list.map((i) => i.location),
+      list.map((i) => (i.step === "CPS4000" ? "done" : "ongoing")),
+      list.map((i) => i.step),
+      list.map((i) => Boolean(i.winner)),
+      list.map((i) => seoulDetailUrl(i.seq)),
+    ],
+  );
+  const idOf = new Map(ids.map((r) => [r.pbp_no, r.id]));
+  const won = list.filter((i) => i.winner && idOf.get(i.seq));
+  if (won.length) {
+    await q(
+      `INSERT INTO competition_winners (competition_id, rank_sn, award, company, is_winner)
+       SELECT t.c, 1, '당선작', t.company, true FROM unnest($1::bigint[], $2::text[]) AS t(c, company)
+       ON CONFLICT (competition_id, rank_sn) DO UPDATE SET company = EXCLUDED.company`,
+      [won.map((i) => idOf.get(i.seq)), won.map((i) => i.winner)],
+    );
+  }
+  const stale = (at: string | null) => !at || Date.now() - new Date(at).getTime() > 72 * 3600_000;
+  const queue = list.filter((i) => {
+    const st = stored.get(i.seq);
+    return !st?.detail_at || st.step !== i.step || (i.step !== "CPS4000" && stale(st.detail_at));
+  });
+  let details = 0;
+  let jurorRows = 0;
+  const errors: string[] = [];
+  for (const it of queue) {
+    if (Date.now() > deadline) break;
+    const cid = idOf.get(it.seq);
+    if (!cid) continue;
+    try {
+      const d = await client.detail(it.seq);
+      const status = it.step === "CPS4000" || passedKst(d.submitEnd) ? "done" : "ongoing";
+      await q(
+        `UPDATE competitions SET method=$2, usage=$3, scale_m2=$4, construct_cost=$5, design_fee=$6, notice_at=$7,
+           notice_date=substr($7, 1, 10)::date, reg_end=$8, submit_end=$9, review_date=$10::date, announce_date=$11, schedule=$12,
+           status=$13, detail_at=now() WHERE id=$1`,
+        [cid, d.method, d.usage, d.scale, d.constructCost, d.designFee, d.noticeAt, d.regEnd, d.submitEnd, d.reviewDate, d.announceDate,
+          JSON.stringify(d.schedule), status],
+      );
+      if (d.jurors.length) {
+        await q(`DELETE FROM competition_jurors WHERE competition_id = $1`, [cid]);
+        const idFor = await jurorIds(d.jurors.map((j) => j.name));
+        await q(
+          `INSERT INTO competition_jurors (competition_id, judge_no, name, org, ord)
+           SELECT $1, t.no, t.nm, t.org, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::int[]) AS t(no, nm, org, ord)
+           ON CONFLICT DO NOTHING`,
+          [cid, d.jurors.map((j) => idFor(j.name)), d.jurors.map((j) => j.name), d.jurors.map((j) => j.org), d.jurors.map((_, k) => k)],
+        );
+        jurorRows += d.jurors.length;
+      }
+      details++;
+    } catch (e) {
+      errors.push(`${it.seq}: ${(e as Error).message}`);
+    }
+  }
+  return { listed: list.length, details, queued: queue.length, jurorRows, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+}
+
 interface DupRow {
   id: string;
   source: string;
@@ -524,7 +619,7 @@ interface DupRow {
 }
 
 /**
- * 같은 공모가 여러 출처에 있으면 하나만 보이게 한다(dup_of). 우선순위: 건축HUB(심사위원·당선작 상세) > 세움터 > 나라장터
+ * 같은 공모가 여러 출처에 있으면 하나만 보이게 한다(dup_of). 우선순위: 건축HUB(심사위원·당선작 상세) > 세움터 > 프로젝트 서울 > 나라장터
  * - 나라장터: 같은 기관이 같은 공모를 공고번호를 바꿔 다시 낸 것(재공고)은 가장 최근 것만 남긴다
  * - 이름 비교(titleKey 앞 8글자)와 공고일 60일 안쪽으로 같은 공모를 찾는다
  */
@@ -564,6 +659,15 @@ async function markDuplicates() {
     target.set(e.id, t);
   }
   const eaisShown = eais.filter((e) => !target.get(e.id));
+  // 프로젝트 서울: 건축HUB·세움터에 같은 공모가 있으면 숨긴다
+  const seoul = rows.filter((r) => r.source === "seoul");
+  let seoulLinked = 0;
+  for (const r of seoul) {
+    const t = find(hub, r) ?? find(eaisShown, r) ?? findLoose(hub, r) ?? findLoose(eaisShown, r);
+    if (t) seoulLinked++;
+    target.set(r.id, t);
+  }
+  const seoulShown = seoul.filter((r) => !target.get(r.id));
   const keeper = new Map<string, string>();
   let g2bLinked = 0;
   let repeated = 0;
@@ -573,7 +677,8 @@ async function markDuplicates() {
     if (t) repeated++;
     else {
       keeper.set(key, g.id);
-      t = find(hub, g) ?? find(eaisShown, g) ?? findLoose(hub, g) ?? findLoose(eaisShown, g);
+      t =
+        find(hub, g) ?? find(eaisShown, g) ?? find(seoulShown, g) ?? findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
@@ -590,6 +695,8 @@ async function markDuplicates() {
   return {
     eaisInHub,
     eaisOnly: eais.length - eaisInHub,
+    seoulLinked,
+    seoulOnly: seoul.length - seoulLinked,
     g2bLinked,
     g2bRepeated: repeated,
     g2bOnly: g2b.length - g2bLinked - repeated,
@@ -611,6 +718,7 @@ export async function runCollect({
   skipHub = false,
   skipEais = false,
   rereadG2bJurors = false,
+  skipSeoul = false,
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -624,6 +732,12 @@ export async function runCollect({
   } catch (e) {
     ok = false;
     summary.eais = { error: (e as Error).message };
+  }
+  try {
+    summary.seoul = skipSeoul ? { skipped: "프로젝트 서울 건너뜀" } : await collectSeoul(started + 40_000);
+  } catch (e) {
+    ok = false;
+    summary.seoul = { error: (e as Error).message };
   }
   // 뒤의 나라장터·중복 정리에 쓸 시간을 남긴다
   const hubBudget = budgetMs - 45_000;
