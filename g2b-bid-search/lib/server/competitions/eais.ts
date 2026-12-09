@@ -236,7 +236,9 @@ export class EaisClient {
   async file(fileIdOrUrl: string): Promise<{ name: string; buf: Buffer } | null> {
     const res = await this.send(/^https:\/\/www\.eais\.go\.kr\//.test(fileIdOrUrl) ? fileIdOrUrl : eaisFileUrl(fileIdOrUrl), {});
     if (!res.ok) throw new Error(`첨부 HTTP ${res.status}`);
-    const cd = res.headers.get("content-disposition") ?? "";
+    // 서버가 UTF-8 파일 이름을 그대로 보내 fetch가 latin1로 읽는다 → 바이트로 되돌려 UTF-8로 다시 읽는다
+    const raw = res.headers.get("content-disposition") ?? "";
+    const cd = /[\u0080-\u00ff]/.test(raw) && !/[\u0100-\uffff]/.test(raw) ? Buffer.from(raw, "latin1").toString("utf8") : raw;
     let name = "첨부.pdf";
     try {
       name = decodeURI(cd.split("filename=")[1] ?? "").replace(/"/g, "").trim() || name;
