@@ -298,6 +298,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                   <th>공고일</th>
                   <th>상태</th>
                   <th>공모명</th>
+                  <th>원문</th>
                   <th>발주기관</th>
                   <th>방식</th>
                   <th>주용도·규모</th>
@@ -307,7 +308,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                   <th>심사일</th>
                   <th>심사위원</th>
                   <th>당선</th>
-                  <th>원문</th>
                 </tr>
               </thead>
               <tbody>
@@ -335,6 +335,11 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                           {d.title}
                           {d.source !== "hub" && <span className="tag">{SOURCE_LABEL[d.source]}</span>}
                         </td>
+                        <td className="nowrap">
+                          <a href={d.url} target="_blank" rel="noreferrer">
+                            {SOURCE_LABEL[d.source]}
+                          </a>
+                        </td>
                         <td className="org">{d.org_name}</td>
                         <td className="nowrap">{d.method}</td>
                         <td className="nowrap">
@@ -349,11 +354,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                           {d.juror_names ? shorten(d.juror_names, 3) : d.source === "g2b" ? <span className="small muted">공고문 확인</span> : ""}
                         </td>
                         <td className="winner">{d.winner_company ?? ""}</td>
-                        <td className="nowrap">
-                          <a href={d.url} target="_blank" rel="noreferrer">
-                            {SOURCE_LABEL[d.source]}
-                          </a>
-                        </td>
                       </tr>
                       {isOpen && (
                         <tr className="expand">
