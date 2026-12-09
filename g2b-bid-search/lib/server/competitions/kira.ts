@@ -23,15 +23,21 @@ const OFFICE_WORDS = /종합건축사사무소|건축사사무소|건축사무�
 /** '건축사사무소' 같은 흔한 낱말까지 뺀 값(표기 순서가 다른 같은 사무소를 맞출 때) */
 export const coreKey = (s: string) => nameKey(s).replace(OFFICE_WORDS, "");
 
-/** 협회 검색어: 회사 형태·'건축사사무소'를 빼고 남은 낱말 중 가장 긴 것(협회는 이름 일부 일치로 찾는다) */
-export function searchTerm(name: string) {
+/**
+ * 협회 검색어(협회는 이름 일부 일치로 찾는다): 회사 형태·'건축사사무소'를 빼고 남은 낱말 중 가장 긴 것.
+ * 남는 낱말이 한 글자뿐이면('종합건축사사무소 창', '원건축사사무소') 회사 형태만 뺀 이름을, '건축사사무소' 앞뒤를 띄운 꼴과 붙인 꼴로
+ */
+export function searchTerms(name: string): string[] {
   const words = name
     .replace(CORP, " ")
     .replace(OFFICE_WORDS, " ")
     .replace(/[^0-9A-Za-z가-힣\s]/g, " ")
     .split(/\s+/)
     .filter((w) => w.length >= 2);
-  return words.sort((a, b) => b.length - a.length)[0] ?? null;
+  if (words.length) return [words.sort((a, b) => b.length - a.length)[0]];
+  const clean = name.replace(CORP, " ").replace(/[^0-9A-Za-z가-힣\s]/g, " ").replace(/\s+/g, " ").trim();
+  const spaced = clean.replace(OFFICE_WORDS, (m) => ` ${m} `).replace(/\s+/g, " ").trim();
+  return [...new Set([spaced, clean])].filter((t) => t.length >= 2);
 }
 
 const text = (h: string) =>
