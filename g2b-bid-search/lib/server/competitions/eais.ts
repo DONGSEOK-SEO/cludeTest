@@ -118,7 +118,14 @@ export function eaisDate(v: unknown, withTime = true): string | null {
 
 export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem | null {
   const seq = s(r.pssrpPblancSeqno);
-  const title = s(r.pssrpPblancNm);
+  // 세움터 공고명에 HTML 기호가 그대로 들어 있는 경우("건축&middot;통신")
+  const title = s(r.pssrpPblancNm)
+    .replace(/&middot;/g, "·")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
   if (!seq || !title) return null;
   const tab = EAIS_TABS.find((t) => t.stat === stat)!;
   const lot = [s(r.pssrpMnnm), s(r.pssrpSlno)].filter((x) => x && x !== "0").join("-");
