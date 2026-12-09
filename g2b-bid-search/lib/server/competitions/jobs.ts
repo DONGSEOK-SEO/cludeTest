@@ -6,12 +6,13 @@
 // 5) 같은 공모가 여러 출처에 있으면 건축HUB > 세움터 > 나라장터 순으로 하나만 보이게 한다(dup_of)
 import "server-only";
 import { createHash } from "node:crypto";
-import { docText, extractInfo, extractJurors, type DocInfo } from "./docs";
+import { archActFromText } from "./archAct";
+import { docText, extractInfo, extractJurors, orgsForNames, pdfText, type DocInfo, type DocJuror } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
 import { callAll, str, num as g2bNum } from "../g2b";
-import { EAIS_TABS, EaisClient, type EaisItem } from "./eais";
+import { EAIS_TABS, EaisClient, eaisFileUrl, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
@@ -430,21 +431,21 @@ async function collectEais() {
   const ids = await q<{ id: string; pbp_no: string }>(
     `INSERT INTO competitions (source, pbp_no, cycl, title, method, usage, scale_m2, org_name, org_type, dept, location, sido,
        total_cost, design_fee, notice_at, notice_date, reg_end, submit_end, review_date, announce_date, status, step, has_result,
-       intl, repbp, link_url, detail_at, winners_at)
+       intl, repbp, link_url, files, detail_at, winners_at)
      SELECT 'eais', t.seq, '1', t.title, t.method, t.usage, t.scale, t.org, t.otype, t.dept, t.loc, t.sido,
             t.tcost, t.dfee, t.notice, substr(t.notice, 1, 10)::date, t.reg, t.submit, t.review::date, t.ann, t.status, t.stat, t.res,
-            t.intl, t.repbp, t.link, now(), CASE WHEN t.res THEN now() END
+            t.intl, t.repbp, t.link, t.files::jsonb, now(), CASE WHEN t.res THEN now() END
        FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
                    $11::bigint[], $12::bigint[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[], $19::text[],
-                   $20::boolean[], $21::boolean[], $22::boolean[], $23::text[])
+                   $20::boolean[], $21::boolean[], $22::boolean[], $23::text[], $24::text[])
             AS t(seq, title, method, usage, scale, org, otype, dept, loc, sido, tcost, dfee, notice, reg, submit, review, ann, status, stat,
-                 res, intl, repbp, link)
+                 res, intl, repbp, link, files)
      ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, method=EXCLUDED.method, usage=EXCLUDED.usage,
        scale_m2=EXCLUDED.scale_m2, org_name=EXCLUDED.org_name, org_type=EXCLUDED.org_type, dept=EXCLUDED.dept, location=EXCLUDED.location,
        sido=EXCLUDED.sido, total_cost=EXCLUDED.total_cost, design_fee=EXCLUDED.design_fee, notice_at=EXCLUDED.notice_at,
        notice_date=EXCLUDED.notice_date, reg_end=EXCLUDED.reg_end, submit_end=EXCLUDED.submit_end, review_date=EXCLUDED.review_date,
        announce_date=EXCLUDED.announce_date, status=EXCLUDED.status, step=EXCLUDED.step, has_result=EXCLUDED.has_result,
-       intl=EXCLUDED.intl, repbp=EXCLUDED.repbp, link_url=EXCLUDED.link_url, detail_at=now(),
+       intl=EXCLUDED.intl, repbp=EXCLUDED.repbp, link_url=EXCLUDED.link_url, files=EXCLUDED.files, detail_at=now(),
        winners_at=CASE WHEN EXCLUDED.has_result THEN now() ELSE competitions.winners_at END, fetched_at=now()
      RETURNING id, pbp_no`,
     [
@@ -471,6 +472,9 @@ async function collectEais() {
       col((i) => i.intl),
       col((i) => i.repbp),
       col((i) => i.linkUrl),
+      col((i) =>
+        i.files.length ? JSON.stringify(i.files.map((id, k) => ({ name: k === 0 ? "공고서.pdf" : "지침서.pdf", url: eaisFileUrl(id) }))) : null,
+      ),
     ],
   );
   const idOf = new Map(ids.map((r) => [r.pbp_no, r.id]));
@@ -505,6 +509,7 @@ async function collectEais() {
       [jc.slice(k, k + 5000), jn.slice(k, k + 5000), jname.slice(k, k + 5000), jord.slice(k, k + 5000)],
     );
   }
+  await applyEaisDocJurors(eaisIds);
   const won = all.filter((i) => i.winner && idOf.get(i.seq));
   if (won.length) {
     await q(
@@ -514,6 +519,73 @@ async function collectEais() {
     );
   }
   return { listed: perTab, total: all.length, jurorRows: jc.length, winners: won.length, calls: client.calls };
+}
+
+/** 세움터 명단(이름만)에 첨부 pdf에서 읽어 둔 소속·예비 여부를 입힌다. 세움터 목록을 다시 넣은 뒤와 pdf를 읽은 뒤에 부른다 */
+async function applyEaisDocJurors(ids: string[]) {
+  if (!ids.length) return;
+  await q(
+    `UPDATE competition_jurors j SET org = COALESCE(x.org, j.org), reserve = COALESCE(x.reserve, j.reserve)
+       FROM competitions c, jsonb_to_recordset(c.doc_jurors) AS x(name text, org text, reserve boolean)
+      WHERE c.id = ANY($1::bigint[]) AND c.source = 'eais' AND c.doc_jurors IS NOT NULL
+        AND j.competition_id = c.id AND j.name = x.name`,
+    [ids],
+  );
+}
+
+/**
+ * 세움터 공모의 심사위원 소속: 세움터 목록은 이름만 주므로 첨부 공고서(→ 지침서) pdf의 명단 표에서 소속·예비 여부를 읽는다.
+ * 스코어러도 "공고문 및 지침서 기재 기준"으로 센다. 최근 공고부터, 남은 시간만큼 하고 못 한 것은 다음 실행에서.
+ * 명단을 못 찾은 진행중 공모는 3일마다 다시 본다(명단을 나중에 올리는 곳이 있음).
+ */
+export async function collectEaisDocs(deadline: number, limit = 300) {
+  const rows = await q<{ id: string; files: { name: string; url: string }[]; names: string[] }>(
+    `SELECT c.id, c.files, array_agg(j.name ORDER BY j.ord) AS names
+       FROM competitions c JOIN competition_jurors j ON j.competition_id = c.id
+      WHERE c.source = 'eais' AND c.dup_of IS NULL AND c.files IS NOT NULL
+        AND (c.docs_at IS NULL OR (c.status = 'ongoing' AND c.docs_at < now() - interval '3 days'
+             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.doc_jurors, '[]')) e WHERE e->>'org' IS NOT NULL)))
+      GROUP BY c.id
+      ORDER BY c.notice_date DESC NULLS LAST, c.id DESC LIMIT $1`,
+    [limit],
+  );
+  if (!rows.length) return { checked: 0, queued: 0 };
+  const client = new EaisClient();
+  await client.open();
+  let checked = 0;
+  let withOrg = 0;
+  let orgs = 0;
+  const errors: string[] = [];
+  const done: string[] = [];
+  for (const r of rows) {
+    if (Date.now() > deadline) break;
+    let found: DocJuror[] = r.names.map((name) => ({ name, org: null, reserve: false }));
+    for (const f of r.files.slice(0, 2)) {
+      if (Date.now() > deadline || found.every((j) => j.org)) break;
+      try {
+        const got = await client.file(f.url);
+        if (!got) continue;
+        const text = /\.pdf$/i.test(got.name) || got.buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(got.buf) : docText(got.name, got.buf);
+        if (!text) continue;
+        const read = orgsForNames(text, r.names);
+        // 앞 파일에서 찾은 소속이 우선, 못 찾은 사람만 다음 파일 값으로
+        found = found.map((j, k) => (j.org ? j : read[k].org ? read[k] : j));
+      } catch (e) {
+        errors.push(`${r.id} ${f.name}: ${(e as Error).message}`);
+      }
+    }
+    const n = found.filter((j) => j.org).length;
+    if (n) withOrg++;
+    orgs += n;
+    await q(`UPDATE competitions SET doc_jurors = $2::jsonb, docs_at = now() WHERE id = $1`, [
+      r.id,
+      JSON.stringify(found.map((j) => ({ name: j.name, org: j.org, reserve: j.org ? j.reserve : null }))),
+    ]);
+    done.push(r.id);
+    checked++;
+  }
+  await applyEaisDocJurors(done);
+  return { checked, withOrg, orgs, queued: rows.length, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
 /** 끝난 시각("YYYY-MM-DD HH:MI", KST)이 지났는지 */
@@ -703,6 +775,19 @@ async function markDuplicates() {
   };
 }
 
+/** 사업범위(건축행위)가 빈 공모(세움터·나라장터·프로젝트 서울)를 공모명 낱말로 채운다. DB만 쓰며 빠르다 */
+export async function fillArchAct() {
+  const rows = await q<{ id: string; title: string }>(`SELECT id, title FROM competitions WHERE arch_act IS NULL AND source <> 'hub'`);
+  const hit = rows.map((r) => ({ id: r.id, act: archActFromText(r.title) })).filter((r): r is { id: string; act: string } => r.act !== null);
+  if (hit.length) {
+    await q(`UPDATE competitions c SET arch_act = v.act FROM unnest($1::bigint[], $2::text[]) AS v(id, act) WHERE c.id = v.id`, [
+      hit.map((r) => r.id),
+      hit.map((r) => r.act),
+    ]);
+  }
+  return { empty: rows.length, filled: hit.length };
+}
+
 /**
  * 수집 한 번.
  * - budgetMs: 이 시간이 지나면 남은 상세 수집은 다음 실행으로 넘긴다(Vercel 함수 제한 300초)
@@ -719,6 +804,7 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   skipSeoul = false,
+  eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -844,11 +930,24 @@ export async function runCollect({
     g2b.api = { error: (e as Error).message };
   }
   try {
+    summary.archAct = await fillArchAct();
+  } catch (e) {
+    ok = false;
+    summary.archAct = { error: (e as Error).message };
+  }
+  try {
     await q(`DELETE FROM competitions WHERE source='g2b' AND title ~ $1`, [NOT_COMPETITION.source]);
     summary.dedup = await markDuplicates();
   } catch (e) {
     ok = false;
     summary.dedup = { error: (e as Error).message };
+  }
+  // 세움터 심사위원 소속(첨부 pdf). 정해진 시간만큼, 못 한 것은 다음 실행에서
+  try {
+    summary.eaisDocs = eaisDocsMs > 0 ? await collectEaisDocs(Math.min(Date.now() + eaisDocsMs, started + budgetMs - 10_000)) : { skipped: "요청" };
+  } catch (e) {
+    ok = false;
+    summary.eaisDocs = { error: (e as Error).message };
   }
   // 나라장터에서만 나온 공모의 심사위원(첨부 공고문). 남은 시간만큼, 못 한 것은 다음 실행에서
   try {

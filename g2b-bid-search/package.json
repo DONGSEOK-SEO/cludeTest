@@ -12,15 +12,19 @@
     "research:didimdol": "tsx --conditions=react-server --env-file=.env.local scripts/research-export.ts didimdol",
     "research:ntis": "tsx --conditions=react-server --env-file=.env.local scripts/research-export.ts ntis",
     "collect:competitions": "tsx --conditions=react-server --env-file=.env.local scripts/collect-competitions-local.ts",
-    "check:competitions": "tsx --conditions=react-server --env-file-if-exists=.env.local scripts/check-competition-sources.ts"
+    "check:competitions": "tsx --conditions=react-server --env-file-if-exists=.env.local scripts/check-competition-sources.ts",
+    "check:eais-docs": "tsx --conditions=react-server --env-file-if-exists=.env.local scripts/check-eais-docs.ts",
+    "collect:eais-docs": "tsx --conditions=react-server --env-file=.env.local scripts/collect-eais-docs-local.ts"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.1",
     "next": "16.4.6",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
+    "unpdf": "^3.0.0",
     "write-excel-file": "^4.1.1"
   },
   "devDependencies": {

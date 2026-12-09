@@ -9,6 +9,7 @@ import {
   type CompetitionListResult,
   type CompetitionQuery,
   type JurorHistory,
+  isPhase,
 } from "../../competition-types";
 import { q } from "../db";
 
@@ -32,7 +33,7 @@ export function parseQuery(p: URLSearchParams): CompetitionQuery {
   const st = s("status");
   const src = s("source");
   return {
-    status: st === "ongoing" || st === "done" ? st : "",
+    status: st === "ongoing" || st === "done" || isPhase(st) ? st : "",
     q: s("q").slice(0, 100),
     juror: s("juror").slice(0, 40),
     winner: s("winner").slice(0, 100),
@@ -53,7 +54,9 @@ function where(f: CompetitionQuery) {
     params.push(v);
     cond.push(sql.replaceAll("?", `$${params.length}`));
   };
-  if (f.status) add("c.status = ?", f.status);
+  // 진행중 = 진행 단계가 완료가 아닌 것 전부. 완료·단계는 날짜로 계산한 진행 단계로 거른다(심사일이 지난 공모는 상태값이 진행중이어도 완료)
+  if (f.status === "ongoing") cond.push(`coalesce(${PHASE_SQL}, 'ongoing') <> 'done'`);
+  else if (f.status) add(`(${PHASE_SQL}) = ?`, f.status);
   if (f.source) add("c.source = ?", f.source);
   if (f.q) add("(c.title ILIKE ? OR c.org_name ILIKE ?)", like(f.q));
   if (f.juror) add("EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id AND j.name ILIKE ?)", like(f.juror));
@@ -66,9 +69,26 @@ function where(f: CompetitionQuery) {
   return { sql: cond.join(" AND "), params };
 }
 
+/**
+ * 진행 단계(competition-types.ts competitionPhase와 같은 규칙). 시각은 한국 시각 "YYYY-MM-DD HH:MI" 글자로 비교하고,
+ * 날짜만 있는 마감은 그날 23:59까지로 본다
+ */
+const NOW_KST = `to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI')`;
+const END = (col: string) => `(CASE WHEN length(${col}) = 10 THEN ${col} || ' 23:59' ELSE left(${col}, 16) END)`;
+export const PHASE_SQL = `CASE
+  WHEN c.has_result THEN 'done'
+  WHEN c.review_date < (now() AT TIME ZONE 'Asia/Seoul')::date THEN 'done'
+  WHEN left(c.notice_at, 16) > ${NOW_KST} THEN 'upcoming'
+  WHEN ${END("c.reg_end")} >= ${NOW_KST} THEN 'register'
+  WHEN ${END("c.submit_end")} >= ${NOW_KST} THEN 'submit'
+  WHEN c.review_date IS NOT NULL THEN 'review'
+  WHEN c.status = 'done' THEN 'done'
+  WHEN coalesce(c.reg_end, c.submit_end) IS NOT NULL THEN 'review'
+END`;
+
 const COLS = `c.id, c.source, c.pbp_no, c.cycl, c.title, c.method, c.usage, c.scale_m2, c.arch_act, c.org_name, c.org_type, c.location, c.sido,
   c.total_cost, c.construct_cost, c.design_fee, c.notice_at, c.reg_end, c.submit_end, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
-  c.announce_date, c.status, c.has_result, c.link_url,
+  c.announce_date, c.status, ${PHASE_SQL} AS phase, c.has_result, c.link_url,
   (SELECT string_agg(j.name, ', ' ORDER BY j.reserve, j.ord) FROM competition_jurors j WHERE j.competition_id = c.id) AS juror_names,
   (SELECT w.company FROM competition_winners w WHERE w.competition_id = c.id ORDER BY w.is_winner DESC, w.rank_sn LIMIT 1) AS winner_company`;
 

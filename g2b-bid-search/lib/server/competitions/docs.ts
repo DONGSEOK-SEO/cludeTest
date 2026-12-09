@@ -192,6 +192,57 @@ function paraText(b: Buffer) {
   return s;
 }
 
+/**
+ * pdf 본문 글자(세움터 공고서·지침서). 글자 조각을 같은 높이(y)끼리 한 줄로 모으고 왼쪽부터 늘어놓는다.
+ * 조각 사이가 글자 크기의 1.5배보다 넓으면 표의 다른 칸으로 보고 " | "로 잇는다(hwpx 글자와 같은 꼴이 되게).
+ */
+export async function pdfText(buf: Buffer, maxPages = 60): Promise<string> {
+  const { extractTextItems, getDocumentProxy } = await import("unpdf");
+  // 한글 글꼴을 싣지 않은 pdf는 CMap 파일이 있어야 글자가 나온다. unpdf가 경로를 못 찾는 환경(묶음 실행)에서도 되게 직접 넘긴다
+  const { existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const dir = join(process.cwd(), "node_modules", "pdfjs-dist");
+  const opts = existsSync(join(dir, "cmaps"))
+    ? { cMapUrl: `${join(dir, "cmaps")}/`, cMapPacked: true, standardFontDataUrl: `${join(dir, "standard_fonts")}/`, useSystemFonts: false }
+    : {};
+  const pdf = await getDocumentProxy(new Uint8Array(buf), opts);
+  try {
+    const pages = Math.min(pdf.numPages, maxPages);
+    const { items } = await extractTextItems(pdf, { pages: Array.from({ length: pages }, (_, i) => i + 1) });
+    const out: string[] = [];
+    for (const page of items) {
+      const rows: { y: number; size: number; parts: { x: number; end: number; str: string }[] }[] = [];
+      for (const it of page) {
+        const str = it.str;
+        if (!str || !str.trim()) continue;
+        const size = it.fontSize || it.height || 10;
+        // 같은 줄: y 차이가 글자 크기의 절반 이하
+        let row = rows.find((r) => Math.abs(r.y - it.y) <= Math.max(2, Math.min(r.size, size) * 0.5));
+        if (!row) {
+          row = { y: it.y, size, parts: [] };
+          rows.push(row);
+        }
+        row.parts.push({ x: it.x, end: it.x + it.width, str });
+      }
+      rows.sort((a, b) => b.y - a.y); // pdf 좌표는 아래가 0
+      for (const r of rows) {
+        r.parts.sort((a, b) => a.x - b.x);
+        let line = "";
+        let prevEnd: number | null = null;
+        for (const p of r.parts) {
+          const gap = prevEnd == null ? 0 : p.x - prevEnd;
+          line += prevEnd == null ? p.str : gap > r.size * 1.5 ? ` | ${p.str}` : gap > r.size * 0.2 ? ` ${p.str}` : p.str;
+          prevEnd = p.end;
+        }
+        out.push(line.replace(/\s+/g, " ").trim());
+      }
+    }
+    return out.join("\n");
+  } finally {
+    await (pdf as unknown as { destroy?: () => Promise<void> }).destroy?.();
+  }
+}
+
 /** 파일 이름으로 형식을 골라 글자를 뽑는다. pdf 등은 null */
 export function docText(name: string, buf: Buffer): string | null {
   if (/\.hwpx$/i.test(name) || (buf[0] === 0x50 && buf[1] === 0x4b)) return hwpxText(buf);
@@ -230,7 +281,7 @@ function nameOf(cell: string, strict = true): string | null {
   if (strict && !SURNAMES.has(n[0])) return null;
   return n;
 }
-const orgOf = (cell: string | undefined) => {
+export const orgOf = (cell: string | undefined) => {
   const c = (cell ?? "").trim();
   return c && c.length <= 60 && !FIELD_RE.test(c) && !nameOf(c, false) && ORG_RE.test(c) ? c : null;
 };
@@ -312,6 +363,27 @@ export function extractJurors(text: string): DocJuror[] {
     }
   }
   return best;
+}
+
+/**
+ * 이름은 이미 아는데(세움터 목록) 소속·예비 여부를 모를 때: 문서의 명단 표에서 그 이름들의 소속을 찾는다.
+ * 1) 명단 표를 통째로 읽고(extractJurors) 이름이 같은 사람을 쓰고, 2) 못 찾은 이름은 그 이름이 칸으로 들어 있는 줄에서 기관 같은 칸을 찾는다.
+ */
+export function orgsForNames(text: string, names: string[]): DocJuror[] {
+  const table = new Map(extractJurors(text).map((j) => [j.name, j]));
+  const lines = text.split(/\r?\n/);
+  return names.map((name) => {
+    const hit = table.get(name);
+    if (hit) return hit;
+    for (let i = 0; i < lines.length; i++) {
+      const cells = lines[i].split("|").map((c) => c.trim());
+      const k = cells.findIndex((c) => c.replace(/\s/g, "") === name);
+      if (k < 0) continue;
+      const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? (cells.length === 1 ? (orgOf(lines[i + 1]) ?? null) : null);
+      if (org) return { name, org, reserve: cells.some((c) => /예비/.test(c)) };
+    }
+    return { name, org: null, reserve: false };
+  });
 }
 
 /* ---------------- 공모 개요·일정 읽기 ---------------- */
