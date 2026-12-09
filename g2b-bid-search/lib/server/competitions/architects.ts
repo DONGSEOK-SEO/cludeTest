@@ -6,7 +6,7 @@ import "server-only";
 import type { ArchitectDetail, ArchitectListResult, ArchitectListRow, ArchitectOffice, ArchitectQuery, CompetitionItem, JurorCount } from "../../competition-types";
 import { q } from "../db";
 import { archActFromText } from "./archAct";
-import { nameKey, pickOffice, searchOffices, searchTerm, type KiraRow } from "./kira";
+import { nameKey, pickOffice, searchOffices, searchTerms, type KiraRow } from "./kira";
 import { PHASE_SQL, withUrl } from "./query";
 
 const PAGE_SIZE = 50;
@@ -130,7 +130,7 @@ const toOffice = (o: OfficeRow | undefined): ArchitectOffice | null =>
 
 /** 협회에서 찾아 저장한다. 실패하면 error로 남겨 다음에 다시 찾는다 */
 async function lookupAndStore(akey: string, names: string[], designers: string[], sidos: string[]) {
-  const terms = [...new Set(names.map(searchTerm).filter((t): t is string => Boolean(t)))].slice(0, 2);
+  const terms = [...new Set(names.flatMap(searchTerms))].slice(0, 3);
   let status: ArchitectOffice["status"] = "none";
   let row: KiraRow | null = null;
   let candidates: KiraRow[] = [];
@@ -155,11 +155,11 @@ async function lookupAndStore(akey: string, names: string[], designers: string[]
   );
 }
 
-/** 다시 찾을 때: 조회 실패는 하루, 여럿은 7일, 못 찾음은 30일, 찾은 것은 180일 지나면 */
+/** 다시 찾을 때: 조회 실패는 하루, 여럿은 7일, 못 찾음은 30일, 찾은 것은 180일 지나면. 못 찾음 중 12-09 검색어 보완(한 글자 이름) 전에 찾은 것도 다시 */
 const STALE_SQL = `(o.akey IS NULL
    OR (o.status = 'error' AND o.checked_at < now() - interval '1 day')
    OR (o.status = 'ambiguous' AND o.checked_at < now() - interval '7 days')
-   OR (o.status = 'none' AND o.checked_at < now() - interval '30 days')
+   OR (o.status = 'none' AND (o.checked_at < now() - interval '30 days' OR o.checked_at < '2026-12-09 04:30+00'))
    OR (o.status = 'ok' AND o.checked_at < now() - interval '180 days'))`;
 
 /** 매일 수집 때 남는 시간에 입상 많은 사무소부터 협회 정보를 채운다 */
