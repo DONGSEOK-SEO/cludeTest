@@ -595,10 +595,10 @@ async function collectSeoul(deadline: number) {
         await q(`DELETE FROM competition_jurors WHERE competition_id = $1`, [cid]);
         const idFor = await jurorIds(d.jurors.map((j) => j.name));
         await q(
-          `INSERT INTO competition_jurors (competition_id, judge_no, name, org, ord)
-           SELECT $1, t.no, t.nm, t.org, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::int[]) AS t(no, nm, org, ord)
+          `INSERT INTO competition_jurors (competition_id, judge_no, name, org, reserve, ord)
+           SELECT $1, t.no, t.nm, t.org, t.rs, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::int[]) AS t(no, nm, org, rs, ord)
            ON CONFLICT DO NOTHING`,
-          [cid, d.jurors.map((j) => idFor(j.name)), d.jurors.map((j) => j.name), d.jurors.map((j) => j.org), d.jurors.map((_, k) => k)],
+          [cid, d.jurors.map((j) => idFor(j.name)), d.jurors.map((j) => j.name), d.jurors.map((j) => j.org), d.jurors.map((j) => j.reserve), d.jurors.map((_, k) => k)],
         );
         jurorRows += d.jurors.length;
       }

@@ -34,7 +34,7 @@ export interface SeoulDetail {
   reviewDate: string | null;
   announceDate: string | null;
   schedule: { name: string; date: string }[];
-  jurors: { name: string; org: string | null }[];
+  jurors: { name: string; org: string | null; reserve: boolean }[];
 }
 
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim());
@@ -78,9 +78,11 @@ export function parseSummary(html: string) {
 
 export function parseSchedule(html: string) {
   const rows: { name: string; dates: string[] }[] = [];
-  for (const m of html.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt>\s*<dd[^>]*schedule_m[^>]*>([\s\S]*?)<\/dd>/g)) {
-    const name = text(m[1]).replace(/\s+/g, " ");
-    const dates = datesIn(text(m[2]));
+  // 일정 한 줄 = <dl> 하나(<dt>단계</dt><dd class="schedule_m">일자</dd><dd class="schedule_r">비고</dd>)
+  for (const dl of html.split(/<dl[\s>]/).slice(1)) {
+    const name = text(dl.match(/<dt[^>]*>([\s\S]*?)<\/dt>/)?.[1] ?? "").replace(/\s+/g, " ");
+    const when = dl.match(/<dd[^>]*schedule_m[^>]*>([\s\S]*?)<\/dd>/)?.[1] ?? dl.match(/<dd[^>]*>([\s\S]*?)<\/dd>/)?.[1] ?? "";
+    const dates = datesIn(text(when));
     if (name && dates.length) rows.push({ name, dates });
   }
   const pick = (re: RegExp, which: "first" | "last") => {
@@ -98,11 +100,14 @@ export function parseSchedule(html: string) {
 }
 
 export function parseJurors(html: string) {
-  const out: { name: string; org: string | null }[] = [];
+  const out: { name: string; org: string | null; reserve: boolean }[] = [];
   for (const m of html.matchAll(/<li[^>]*class="name"[^>]*>([\s\S]*?)<\/li>\s*<li[^>]*class="affiliation[^"]*"[^>]*>([\s\S]*?)<\/li>/g)) {
     const name = text(m[1]);
-    const org = text(m[2]).split(" / ")[0].trim() || null;
-    if (name && !out.some((j) => j.name === name)) out.push({ name, org });
+    const aff = text(m[2]).split(" / ")[0].trim();
+    // 소속 칸에 역할만 적힌 경우("심사위원장", "예비심사위원")
+    const reserve = /예비/.test(aff);
+    const org = /^(?:예비)?심사위원(?:장)?$/.test(aff.replace(/\s+/g, "")) ? null : aff || null;
+    if (name && !out.some((j) => j.name === name)) out.push({ name, org, reserve });
   }
   return out;
 }
