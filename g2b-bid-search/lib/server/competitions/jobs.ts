@@ -7,6 +7,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { archActFromText } from "./archAct";
+import { fillArchitectOffices } from "./architects";
 import { docText, extractInfo, extractJurors, orgsForNames, pdfText, type DocInfo, type DocJuror } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
@@ -863,6 +864,7 @@ export async function runCollect({
   rereadG2bJurors = false,
   skipSeoul = false,
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
+  architectsMs = 30_000, // 대한건축사협회에서 사무소 주소 찾기에 쓸 시간. 0이면 건너뜀
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -1021,6 +1023,12 @@ export async function runCollect({
     g2b.docs = { error: (e as Error).message };
   }
   summary.g2b = g2b;
+  // 건축가 상세의 대표 건축사·주소(대한건축사협회). 수집 뒤 남는 시간(최대 30초)에 입상 많은 사무소부터
+  try {
+    summary.architects = architectsMs > 0 ? await fillArchitectOffices(Math.max(0, Math.min(architectsMs, started + budgetMs + 30_000 - Date.now()))) : { skipped: "요청" };
+  } catch (e) {
+    summary.architects = { error: (e as Error).message };
+  }
   summary.calls = hub.calls;
   summary.seconds = Math.round((Date.now() - started) / 1000);
   await q(`UPDATE competition_collect_runs SET finished_at = now(), ok = $2, summary = $3 WHERE id = $1`, [run.id, ok, JSON.stringify(summary)]);

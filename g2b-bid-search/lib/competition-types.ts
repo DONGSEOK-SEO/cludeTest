@@ -206,3 +206,74 @@ export interface JurorDetail {
     jurors: { judge_no: string; name: string; reserve: boolean }[];
   })[];
 }
+
+export interface ArchitectQuery {
+  q: string; // 사무소 이름
+  sort: "recent" | "count" | "m12" | "win";
+  page: number;
+}
+
+/** 건축가(건축사사무소) 목록 한 줄(스코어러 건축가 목록과 같은 칸) */
+export interface ArchitectListRow {
+  key: string; // 이름을 맞춘 값((주)·띄어쓰기·기호를 뺀 이름). 상세 주소에 쓴다
+  name: string;
+  win: number; // 당선(1등) 횟수
+  prize: number; // 입상(당선 포함) 횟수
+  m12: number; // 최근 12·6·3·1개월 입상(공고일 기준)
+  m6: number;
+  m3: number;
+  m1: number;
+  office_sido: string | null; // 대한건축사협회에 등록된 사무소 주소의 시·도 시·군·구
+  last_id: string; // 가장 최근 입상 공모
+  last_title: string;
+  last_award: string | null;
+  last_win: boolean;
+  last_notice: string | null;
+  last_review: string | null;
+  last_phase: Phase | null;
+  last_status: "ongoing" | "done";
+  last_sido: string | null;
+  last_method: string | null;
+  last_act: string | null;
+  last_usage: string | null;
+}
+
+export interface ArchitectListResult {
+  rows: ArchitectListRow[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+/** 대한건축사협회 건축사검색에서 찾은 사무소 정보 */
+export interface ArchitectOffice {
+  status: "ok" | "none" | "ambiguous" | "error";
+  ceo: string | null; // 협회에 등록된 건축사(대표) 이름
+  office: string | null; // 협회 등록 사무소명
+  address: string | null;
+  tel: string | null;
+  candidates: { ceo: string; office: string; address: string }[]; // 같은 이름 사무소가 여럿이라 고르지 못했을 때
+  checked_at: string | null;
+}
+
+export interface ArchitectDetail {
+  architect: { key: string; name: string; names: string[]; designers: string[] };
+  office: ArchitectOffice | null;
+  stats: {
+    win: number;
+    prize: number;
+    sidos: JurorCount[];
+    usages: JurorCount[];
+    methods: JurorCount[];
+    acts: JurorCount[];
+  };
+  linkedJurors: { judge_no: string; name: string; appoint: number; reserve: number }[]; // 소속이 이 사무소인 심사위원
+  jurorLinks: { judge_no: string; name: string; org: string | null; n: number; win: number }[]; // 이 사무소가 입상한 공모를 자주 심사한 위원
+  coFirms: { key: string; name: string; n: number }[]; // 같은 공모에서 함께 입상한 사무소
+  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "scale_m2" | "design_fee" | "url" | "source"> & {
+    award: string | null;
+    is_winner: boolean;
+    prizes: { rank_sn: number; award: string | null; company: string | null; key: string | null }[];
+    jurors: { judge_no: string; name: string; reserve: boolean; appoint: number; reserves: number }[];
+  })[];
+}
