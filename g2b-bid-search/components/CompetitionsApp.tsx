@@ -512,7 +512,9 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
                 {d.jurors.map((j) => (
                   <tr key={j.judge_no} className="main">
                     <td className="nowrap">
-                      {j.name}
+                      <a href={`/juries?no=${encodeURIComponent(j.judge_no)}`} title="심사위원 상세·관계 데이터">
+                        {j.name}
+                      </a>
                       {j.reserve && <span className="tag warn">예비</span>}
                     </td>
                     <td>{[j.org, j.position].filter(Boolean).join(" / ")}</td>
@@ -597,7 +599,7 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
       )}
       {it.source === "eais" && (
         <div className="small muted">
-          세움터 공공건축 설계공모 정보입니다. 심사위원은 이름만 공개돼 소속을 알 수 없고, 같은 이름은 한 사람으로 셉니다.{" "}
+          세움터 공공건축 설계공모 정보입니다. 세움터는 심사위원 이름만 공개해서, 소속은 첨부 공고문·지침서(조달청 대행 공모는 나라장터 심사 지침)에서 읽은 값이고 못 읽으면 비어 있습니다. 같은 이름은 한 사람으로 셀 수 있습니다.{" "}
           <a href={EAIS_LIST_URL} target="_blank" rel="noreferrer">
             세움터에서 보기
           </a>

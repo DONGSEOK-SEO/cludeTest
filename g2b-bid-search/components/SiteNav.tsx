@@ -1,7 +1,7 @@
-// 상단 메뉴: 입찰·낙찰 조회 / 지자체 수의계약 / 디딤돌 R&D 선정기업 / 건축 설계공모
+// 상단 메뉴: 입찰·낙찰 조회 / 지자체 수의계약 / 디딤돌 R&D 선정기업 / 건축 설계공모 / 심사위원
 import Link from "next/link";
 
-export default function SiteNav({ active }: { active: "bids" | "contracts" | "didimdol" | "competitions" }) {
+export default function SiteNav({ active }: { active: "bids" | "contracts" | "didimdol" | "competitions" | "juries" }) {
   return (
     <nav className="site-nav" aria-label="메뉴">
       <Link href="/" aria-current={active === "bids" ? "page" : undefined}>
@@ -15,6 +15,9 @@ export default function SiteNav({ active }: { active: "bids" | "contracts" | "di
       </Link>
       <Link href="/competitions" aria-current={active === "competitions" ? "page" : undefined}>
         건축 설계공모
+      </Link>
+      <Link href="/juries" aria-current={active === "juries" ? "page" : undefined}>
+        심사위원
       </Link>
     </nav>
   );
