@@ -925,3 +925,13 @@ table.data td.reason {
 .jury-tabs a:hover {
   color: var(--brand-strong);
 }
+
+/* 접었다 펴는 칸(심사위원·건축가 상세의 관계 데이터) — 기본은 접힘 */
+details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::before { content: "▸"; color: var(--muted, #888); transition: transform 0.15s; }
+details.fold[open] > summary::before { transform: rotate(90deg); }
+details.fold > summary::after { content: "펼치기"; font-size: 12px; color: var(--muted, #888); margin-left: auto; }
+details.fold[open] > summary::after { content: "접기"; }
+details.fold[open] > summary { margin-bottom: 8px; }
+details.fold.sub > summary::after { margin-left: 8px; }

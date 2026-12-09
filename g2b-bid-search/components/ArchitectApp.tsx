@@ -168,20 +168,32 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
 
         <nav className="jury-tabs" aria-label="구역 바로가기">
           {TABS.map(([id, label]) => (
-            <a key={id} href={`#${id}`}>
+            <a
+              key={id}
+              href={`#${id}`}
+              // 접힌 구역(관계 분석)으로 갈 때는 펼쳐서 보여 준다
+              onClick={() => {
+                const el = document.querySelector<HTMLDetailsElement>(`#${id} > details.fold`);
+                if (el) el.open = true;
+              }}
+            >
               {label}
             </a>
           ))}
         </nav>
 
         <section className="panel" id="relation">
-          <h3 style={{ margin: "0 0 4px" }}>&apos;{a.name}&apos; 건축가의 관계 데이터</h3>
+          <details className="fold">
+          <summary>
+            <h3 style={{ margin: 0, display: "inline" }}>&apos;{a.name}&apos; 건축가의 관계 데이터</h3>
+          </summary>
           <div className="notice info small">
             이 사무소가 입상한 공모의 심사위원과 함께 입상한 사무소를 모은 통계입니다(예비 위원 제외). 표결·채점 같은 심사의 구체적 맥락은 반영하지 않습니다.
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
             <div>
-              <b className="small">입상 공모를 심사한 위원 (총 {d.jurorLinks.length}명)</b>
+              <details className="fold sub">
+              <summary><b className="small">입상 공모를 심사한 위원 (총 {d.jurorLinks.length}명)</b></summary>
               <div className="table-wrap" style={{ marginTop: 4 }}>
                 <table className="data">
                   <thead>
@@ -211,6 +223,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                   {d.jurorLinks.length - jShown.length}명 더 보기
                 </button>
               )}
+              </details>
             </div>
             <div>
               <b className="small">같은 공모에서 함께 입상한 사무소 (총 {d.coFirms.length}곳)</b>
@@ -229,6 +242,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
               )}
             </div>
           </div>
+          </details>
         </section>
 
         <section className="panel" id="analysis">

@@ -123,7 +123,15 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
 
         <nav className="jury-tabs" aria-label="구역 바로가기">
           {TABS.map(([id, label]) => (
-            <a key={id} href={`#${id}`}>
+            <a
+              key={id}
+              href={`#${id}`}
+              // 접힌 구역(관계 분석)으로 갈 때는 펼쳐서 보여 준다
+              onClick={() => {
+                const el = document.querySelector<HTMLDetailsElement>(`#${id} > details.fold`);
+                if (el) el.open = true;
+              }}
+            >
               {label}
             </a>
           ))}
@@ -157,7 +165,10 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
         </section>
 
         <section className="panel" id="relation">
-          <h3 style={{ margin: "0 0 4px" }}>&apos;{j.name}&apos; 심사위원의 관계 데이터</h3>
+          <details className="fold">
+          <summary>
+            <h3 style={{ margin: 0, display: "inline" }}>&apos;{j.name}&apos; 심사위원의 관계 데이터</h3>
+          </summary>
           <div className="notice info small">
             이 위원이 위촉된 공모의 결과를 모은 통계입니다. 참석 여부, 표결·채점 같은 심사의 구체적 맥락은 반영하지 않으니, 정확한 심사 내용은 공개된 평가 자료를
             확인하세요.
@@ -173,7 +184,8 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
             </div>
           </div>
           <div style={{ marginTop: 14 }}>
-            <b className="small">공동 위촉 심사위원 (총 {d.coJurorTotal}명)</b>
+            <details className="fold sub">
+            <summary><b className="small">공동 위촉 심사위원 (총 {d.coJurorTotal}명)</b></summary>
             <div className="table-wrap" style={{ marginTop: 4 }}>
               <table className="data">
                 <thead>
@@ -201,7 +213,9 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
                 {d.coJurors.length - coShown.length}명 더 보기
               </button>
             )}
+            </details>
           </div>
+          </details>
         </section>
 
         <section className="panel" id="analysis">
