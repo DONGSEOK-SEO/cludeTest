@@ -44,6 +44,9 @@ export async function ensureSchema() {
   // 나중에 더한 열 (이미 만든 테이블에도 붙인다)
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT`); // 발주기관 공고 원문(세움터가 주는 기관 게시물 주소)
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS files JSONB`); // 나라장터 공고 첨부파일 [{name, url}] (심사위원 명단 읽기용)
+  // 세움터: 첨부 pdf에서 읽은 심사위원 소속·예비 [{name, org, reserve}]. 세움터 목록을 다시 넣을 때마다 명단을 새로 쓰므로 여기 따로 둔다
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS doc_jurors JSONB`);
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS docs_at TIMESTAMPTZ`); // 첨부를 읽은 시각
   await q(`CREATE INDEX IF NOT EXISTS competitions_notice ON competitions (notice_date DESC)`);
   await q(`CREATE INDEX IF NOT EXISTS competitions_status ON competitions (status, notice_date DESC)`);
   await q(`

@@ -5,8 +5,10 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import {
   EAIS_LIST_URL,
   SOURCE_LABEL,
+  PHASE_LABEL,
   STATUS_LABEL,
   type CompetitionDetail,
+  type CompetitionQuery,
   type CompetitionItem,
   type CompetitionListResult,
   type JurorHistory,
@@ -16,7 +18,7 @@ import { errorText, getJson, shortWon, won } from "./format";
 import SiteNav from "./SiteNav";
 
 interface Filters {
-  status: "" | "ongoing" | "done";
+  status: CompetitionQuery["status"];
   q: string;
   juror: string;
   winner: string;
@@ -29,6 +31,8 @@ interface Filters {
 }
 
 const EMPTY: Filters = { status: "", q: "", juror: "", winner: "", method: "", usage: "", sido: "", source: "", from: "", to: "" };
+/** 진행 단계(예정·참가등록중·작품제출중·심사대기중·완료). 날짜가 없어 단계를 모르면 진행중/완료 */
+const statusText = (d: Pick<CompetitionItem, "phase" | "status">) => (d.phase ? PHASE_LABEL[d.phase] : STATUS_LABEL[d.status]);
 const num = (v: string | number | null) => (v == null || v === "" ? null : Number(v));
 const day = (v: string | null) => (v ? v.slice(0, 10) : "");
 const money = (v: string | number | null) => {
@@ -113,7 +117,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
           { header: "출처", width: 9, value: (d: CompetitionItem) => SOURCE_LABEL[d.source] },
           { header: "공고번호", width: 16, value: (d) => d.pbp_no },
           { header: "공고일", width: 16, value: (d) => d.notice_at },
-          { header: "상태", width: 7, value: (d) => STATUS_LABEL[d.status] },
+          { header: "상태", width: 9, value: (d) => statusText(d) },
           { header: "공모명", width: 50, value: (d) => d.title },
           { header: "발주기관", width: 24, value: (d) => d.org_name },
           { header: "공모방식", width: 8, value: (d) => d.method },
@@ -202,6 +206,9 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
               [
                 ["", "전체"],
                 ["ongoing", "진행중"],
+                ["register", PHASE_LABEL.register],
+                ["submit", PHASE_LABEL.submit],
+                ["review", PHASE_LABEL.review],
                 ["done", "완료"],
               ] as const
             ).map(([v, label]) => (
@@ -330,7 +337,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                         </td>
                         <td className="nowrap">{day(d.notice_at)}</td>
                         <td className="nowrap">
-                          <span className={`tag${d.status === "ongoing" ? "" : " warn"}`}>{STATUS_LABEL[d.status]}</span>
+                          <span className={`tag${(d.phase ?? d.status) === "done" ? " warn" : ""}`}>{statusText(d)}</span>
                         </td>
                         <td className="name">
                           {d.title}

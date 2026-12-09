@@ -1,7 +1,7 @@
 // 건축 설계공모 화면·서버 공용 형식
 
 export interface CompetitionQuery {
-  status: "" | "ongoing" | "done"; // 진행중 / 완료
+  status: "" | "ongoing" | "done" | Phase; // 진행중(전체) / 완료 / 진행 단계
   q: string; // 공모명·발주기관
   juror: string; // 심사위원 이름
   winner: string; // 당선·입상 업체
@@ -37,6 +37,7 @@ export interface CompetitionItem {
   review_date: string | null; // 심사일
   announce_date: string | null; // 당선작 발표
   status: "ongoing" | "done";
+  phase: Phase | null; // 진행 단계(날짜로 계산). 진행중인데 날짜가 하나도 없으면 null
   has_result: boolean;
   juror_names: string | null; // 목록용 (쉼표로 이은 이름)
   winner_company: string | null; // 1등(당선작) 업체
@@ -91,6 +92,45 @@ export interface JurorHistory {
 }
 
 export const STATUS_LABEL = { ongoing: "진행중", done: "완료" } as const;
+
+/**
+ * 진행 단계(스코어러의 진행상태와 비슷하게). 공고일·참가등록 마감·제출 마감·심사일로 계산한다.
+ * 예정(공고 전) → 참가등록중 → 작품제출중(등록 마감 뒤 제출 마감까지) → 심사대기중(제출 마감 뒤 결과 전) → 완료
+ */
+export type Phase = "upcoming" | "register" | "submit" | "review" | "done";
+export const PHASES: Phase[] = ["upcoming", "register", "submit", "review", "done"];
+export const PHASE_LABEL: Record<Phase, string> = {
+  upcoming: "예정",
+  register: "참가등록중",
+  submit: "작품제출중",
+  review: "심사대기중",
+  done: "완료",
+};
+export const isPhase = (v: string): v is Phase => (PHASES as string[]).includes(v);
+
+/** 마감 시각 문자열. 날짜만 있으면 그날 끝(23:59)까지로 본다 */
+const endOf = (v: string | null | undefined) => (!v ? null : v.length === 10 ? `${v} 23:59` : v.slice(0, 16));
+
+/** 화면·시험용 같은 계산(서버 SQL의 PHASE_SQL과 규칙이 같아야 한다). now는 한국 시각 "YYYY-MM-DD HH:MI" */
+export function competitionPhase(
+  d: Pick<CompetitionItem, "status" | "has_result" | "notice_at" | "reg_end" | "submit_end" | "review_date">,
+  now: string,
+): Phase | null {
+  const today = now.slice(0, 10);
+  if (d.has_result) return "done";
+  if (d.review_date && d.review_date < today) return "done";
+  if (d.notice_at && d.notice_at.slice(0, 16) > now) return "upcoming";
+  const reg = endOf(d.reg_end);
+  const sub = endOf(d.submit_end);
+  if (reg && reg >= now) return "register";
+  if (sub && sub >= now) return "submit";
+  // 수집기는 제출 마감이 지나면 '완료'로 바꾸므로, 심사일이 남아 있으면 그 상태값보다 심사일을 믿는다
+  if (d.review_date) return "review";
+  if (d.status === "done") return "done";
+  if (reg || sub) return "review";
+  return null;
+}
+
 export const SOURCE_LABEL = { hub: "건축HUB", eais: "세움터", seoul: "프로젝트 서울", g2b: "나라장터" } as const;
 
 /** 건축HUB 설계공모 상세 화면 (로그인 없이 열림). 결과가 나온 공모는 결과 화면(detailMode=I) */

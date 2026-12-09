@@ -95,7 +95,8 @@ export interface EaisItem {
   intl: boolean;
   repbp: boolean;
   linkUrl: string | null; // 기관 공고 원문
-  jurors: string[]; // 심사위원 이름(세움터는 소속·고유번호를 주지 않는다)
+  jurors: string[]; // 심사위원 이름(세움터는 소속·고유번호를 주지 않는다 → 첨부 공고서·지침서 pdf에서 소속을 읽는다)
+  files: string[]; // 첨부 파일 번호(1: 공고서, 2: 지침서). 받는 주소는 eaisFileUrl()
   winner: { company: string; award: string | null } | null;
 }
 
@@ -165,6 +166,7 @@ export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem
       ),
     ],
     winner: company && company !== "null" ? { company, award: s(r.winPssrpPartinWnpzNm) || null } : null,
+    files: [s(r.pssrpReprFile1FileId), s(r.pssrpReprFile2FileId)].filter((x) => /^[0-9a-f-]{20,40}$/i.test(x)),
   };
 }
 
@@ -230,6 +232,21 @@ export class EaisClient {
     }
   }
 
+  /** 첨부 파일(공고서·지침서 pdf) 받기. 화면의 내려받기 단추가 부르는 주소와 같다. 20MB 넘으면 null */
+  async file(fileIdOrUrl: string): Promise<{ name: string; buf: Buffer } | null> {
+    const res = await this.send(/^https:\/\/www\.eais\.go\.kr\//.test(fileIdOrUrl) ? fileIdOrUrl : eaisFileUrl(fileIdOrUrl), {});
+    if (!res.ok) throw new Error(`첨부 HTTP ${res.status}`);
+    // 서버가 UTF-8 파일 이름을 그대로 보내 fetch가 latin1로 읽는다 → 바이트로 되돌려 UTF-8로 다시 읽는다
+    const raw = res.headers.get("content-disposition") ?? "";
+    const cd = /[\u0080-\u00ff]/.test(raw) && !/[\u0100-\uffff]/.test(raw) ? Buffer.from(raw, "latin1").toString("utf8") : raw;
+    let name = "첨부.pdf";
+    try {
+      name = decodeURI(cd.split("filename=")[1] ?? "").replace(/"/g, "").trim() || name;
+    } catch {}
+    const buf = Buffer.from(await res.arrayBuffer());
+    return buf.length > 20_000_000 ? null : { name, buf };
+  }
+
   /** 화면을 한 번 열어 세션 쿠키를 받는다(없어도 되지만 화면과 같은 순서로 부른다) */
   async open() {
     await this.request(PAGE);
@@ -285,6 +302,9 @@ export class EaisClient {
     return d.dataList;
   }
 }
+
+/** 첨부 파일 내려받기 주소(GET, 로그인 없이 받힘. 2026-12-09 확인) */
+export const eaisFileUrl = (fileId: string) => `${BASE}/cba/CBAAZD01E01?fileId=${encodeURIComponent(fileId)}`;
 
 /** 세움터 화면 주소(공고별 주소가 없어 목록 화면으로 건다) */
 export const EAIS_PAGE = PAGE;
