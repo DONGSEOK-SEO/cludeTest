@@ -93,14 +93,19 @@ export function pickOffice(key: string, rows: KiraRow[], designers: string[], si
   const uniq = [...new Map(cand.map((r) => [`${r.ceo}|${r.address}`, r])).values()];
   if (!uniq.length) return { status: "none", row: null, candidates: [] };
   if (uniq.length === 1) return { status: "ok", row: uniq[0], candidates: [] };
+  // 한 사무소에 건축사가 여럿 등록된 경우(주소가 모두 같음): 한 곳으로 보고 이름을 이어 둔다
+  if (new Set(uniq.map((r) => r.address.replace(/\s/g, ""))).size === 1) return { status: "ok", row: { ...uniq[0], ceo: uniq.map((r) => r.ceo).join(", ") }, candidates: [] };
   const ds = new Set(designers.map((d) => d.replace(/\s/g, "")).filter(Boolean));
   const byName = uniq.filter((r) => ds.has(r.ceo.replace(/\s/g, "")));
   if (byName.length === 1) return { status: "ok", row: byName[0], candidates: [] };
   const pool = byName.length ? byName : uniq;
+  const one = (rs: KiraRow[]) => (rs.length > 1 && new Set(rs.map((r) => r.address.replace(/\s/g, ""))).size === 1 ? { ...rs[0], ceo: rs.map((r) => r.ceo).join(", ") } : null);
   for (const sido of sidos) {
     const want = regionOf(sido);
     const inSido = pool.filter((r) => regionOf(r.address.split(" ")[0] ?? "") === want);
     if (inSido.length === 1) return { status: "ok", row: inSido[0], candidates: [] };
+    const same = one(inSido);
+    if (same) return { status: "ok", row: same, candidates: [] };
     if (inSido.length > 1) break; // 가장 많은 지역에 여럿이면 더 고르지 않는다
   }
   return { status: "ambiguous", row: null, candidates: pool.slice(0, 10) };
