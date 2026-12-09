@@ -2,6 +2,7 @@
 // 심사위원 명단이 공고문에 실린 설계공모가 많아서(스코어러도 이 방식), 나라장터에서만 나온 공모의 심사위원을 채우는 데 쓴다.
 import { inflateRawSync, inflateSync } from "node:zlib";
 import { USAGE } from "./eais";
+import { archActFromText } from "./archAct";
 
 /* ---------------- zip (hwpx) ---------------- */
 
@@ -399,6 +400,7 @@ export interface DocInfo {
   submitEnd?: string;
   reviewDate?: string;
   announceDate?: string;
+  archAct?: string;
 }
 
 const compact = (v: string) => v.replace(/[\s·ㆍ]|및/g, "");
@@ -509,6 +511,11 @@ export function extractInfo(text: string): DocInfo {
   out.submitEnd = first(lines, ["제출기간", "작품제출", "제안서제출", "공모안제출", "작품접수", "제출마감"], dated("last", true));
   out.reviewDate = first(lines, ["심사일시", "발표및작품심사", "작품심사", "제안서발표심사", "심사일"], dated("first", false));
   out.announceDate = first(lines, ["심사결과발표", "당선작발표", "입상작발표", "결과발표(예정)"], dated("first", false));
+  // 사업범위(신축·증축·리모델링 …): '사업범위·건축행위' 칸, 없으면 문서 맨 앞(공고 제목)
+  out.archAct =
+    first(lines, ["사업범위", "건축행위", "사업유형", "사업구분", "공사종류", "공사구분", "사업내용"], (v) => archActFromText(v.slice(0, 80))) ??
+    archActFromText(lines.filter((l) => l.trim()).slice(0, 6).join(" ").slice(0, 300)) ??
+    undefined;
   for (const k of Object.keys(out) as (keyof DocInfo)[]) if (out[k] == null) delete out[k];
   // 설계비가 공사비보다 크면 잘못 읽은 것
   if (out.designFee && out.constructCost && out.designFee >= out.constructCost) delete out.designFee;
