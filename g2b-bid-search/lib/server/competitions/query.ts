@@ -93,7 +93,7 @@ const COLS = `c.id, c.source, c.pbp_no, c.cycl, c.title, c.method, c.usage, c.sc
   (SELECT w.company FROM competition_winners w WHERE w.competition_id = c.id ORDER BY w.is_winner DESC, w.rank_sn LIMIT 1) AS winner_company`;
 
 type Row = Omit<CompetitionItem, "url">;
-const withUrl = (r: Row): CompetitionItem => ({
+export const withUrl = (r: Row): CompetitionItem => ({
   ...r,
   url:
     r.source === "hub"

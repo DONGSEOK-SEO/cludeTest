@@ -144,3 +144,65 @@ export const EAIS_LIST_URL = "https://www.eais.go.kr/moct/awp/aia01/AWPAIA01L01"
 
 /** 나라장터 공고 상세 */
 export const g2bNoticeUrl = (no: string, ord: string) => `https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=${no}&bidPbancOrd=${ord}`;
+
+/* ---------------- 심사위원 목록·상세 ---------------- */
+
+export interface JurorQuery {
+  q: string; // 이름·소속
+  sort: "recent" | "count" | "m12";
+  page: number;
+}
+
+/** 심사위원 목록 한 줄(스코어러 심사위원 목록과 같은 칸) */
+export interface JurorListRow {
+  judge_no: string;
+  name: string;
+  org: string | null;
+  appoint: number; // 위촉 횟수(예비 제외)
+  reserve: number; // 예비 횟수
+  m12: number; // 최근 12·6·3·1개월 위촉(예비 제외, 공고일 기준)
+  m6: number;
+  m3: number;
+  m1: number;
+  last_id: string; // 가장 최근 위촉 공모
+  last_title: string;
+  last_notice: string | null;
+  last_review: string | null;
+  last_phase: Phase | null;
+  last_status: "ongoing" | "done";
+  last_sido: string | null;
+  last_method: string | null;
+  last_act: string | null;
+  last_usage: string | null;
+}
+
+export interface JurorListResult {
+  rows: JurorListRow[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+export interface JurorCount {
+  key: string;
+  n: number;
+}
+
+export interface JurorDetail {
+  juror: { judge_no: string; name: string; org: string | null; orgs: string[]; position: string | null; fields: string[] };
+  stats: {
+    appoint: number;
+    reserve: number;
+    sidos: JurorCount[]; // 위촉 공모 지역(시도)별
+    usages: JurorCount[]; // 위촉 공모 주용도별
+    methods: JurorCount[];
+  };
+  coJurors: { judge_no: string; name: string; org: string | null; n: number }[]; // 같은 공모에 함께 위촉된 심사위원
+  coJurorTotal: number;
+  winners: { company: string; n: number }[]; // 위촉된 공모의 당선(1등) 업체
+  prizes: { company: string; n: number }[]; // 위촉된 공모의 입상(2등 이하) 업체(건축HUB 공모만 있음)
+  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "winner_company" | "url" | "source"> & {
+    reserve: boolean;
+    jurors: { judge_no: string; name: string; reserve: boolean }[];
+  })[];
+}
