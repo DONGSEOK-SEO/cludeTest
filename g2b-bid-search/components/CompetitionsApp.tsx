@@ -15,7 +15,7 @@ import {
 } from "@/lib/competition-types";
 import { downloadXlsx } from "./exportXlsx";
 import { errorText, getJson, shortWon, won } from "./format";
-import SiteNav from "./SiteNav";
+import SiteNav, { CompetitionsSubNav } from "./SiteNav";
 
 interface Filters {
   status: CompetitionQuery["status"];
@@ -186,6 +186,7 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
         </div>
       </header>
       <main className="wrap">
+        <CompetitionsSubNav active="competitions" />
         <p className="intro">
           공공 건축 설계공모를 건축HUB(국토교통부 건축서비스산업 정보체계), 세움터 공공건축 설계공모, 서울시 프로젝트 서울, 나라장터에서 매일 모아 공모 정보·일정·심사위원·당선작을
           함께 보여 줍니다. 같은 공모는 한 번만 보입니다(건축HUB → 세움터 → 프로젝트 서울 → 나라장터 순).
@@ -512,7 +513,7 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
                 {d.jurors.map((j) => (
                   <tr key={j.judge_no} className="main">
                     <td className="nowrap">
-                      <a href={`/juries?no=${encodeURIComponent(j.judge_no)}`} title="심사위원 상세·관계 데이터">
+                      <a href={`/competitions/juries/${encodeURIComponent(j.judge_no)}`} title="심사위원 상세·관계 데이터">
                         {j.name}
                       </a>
                       {j.reserve && <span className="tag warn">예비</span>}

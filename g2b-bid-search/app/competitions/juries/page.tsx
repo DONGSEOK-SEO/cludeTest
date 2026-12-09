@@ -1,4 +1,4 @@
-// 심사위원 목록·상세(관계 데이터)
+// 건축 설계공모 > 심사위원 목록
 export const dynamic = "force-dynamic";
 
 import type { Metadata } from "next";

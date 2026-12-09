@@ -848,3 +848,80 @@ table.data td.reason {
   margin-top: 12px;
   flex-wrap: wrap;
 }
+
+/* 건축 설계공모 하위 메뉴(설계공모 / 심사위원) */
+.nav-group {
+  position: relative;
+}
+
+.nav-group > a {
+  display: inline-block;
+}
+
+.nav-sub {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  min-width: 140px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--brand-soft);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+}
+
+.nav-group:hover .nav-sub,
+.nav-group:focus-within .nav-sub {
+  display: grid;
+  gap: 2px;
+}
+
+.sub-nav {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--brand-soft);
+}
+
+.sub-nav a {
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.sub-nav a[aria-current="page"] {
+  color: var(--brand-strong);
+  border-bottom-color: var(--brand);
+}
+
+/* 심사위원 상세 탭(구역 바로가기) */
+.jury-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  gap: 4px;
+  padding: 6px 0;
+  background: var(--bg, #f6f8fc);
+}
+
+.jury-tabs a {
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: none;
+  border: 1px solid var(--brand-soft);
+  background: #fff;
+}
+
+.jury-tabs a:hover {
+  color: var(--brand-strong);
+}
