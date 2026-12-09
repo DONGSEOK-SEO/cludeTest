@@ -1,0 +1,107 @@
+// 대한건축사협회 '건축사검색'(https://www.kira.or.kr/memfind/main.do)으로 건축사사무소의 대표 건축사·주소·전화를 찾는다.
+// - GET main.do?selectCheck=sc_mf_officeNameL(사무소명)|sc_mf_knameL(건축사명)&textValue=검색어&page=N, 로그인·쿠키 없이 열린다
+// - 응답은 HTML 표 한 쪽에 10줄: 성명 / 사무실명 / 주소 / 전화번호 / 팩스
+// - 협회 정회원 사무소만 나온다. 같은 이름 사무소가 여럿이면(예: '이상도시' 6곳) 대표설계자 이름·공모 지역으로 고른다
+import "server-only";
+import { regionOf } from "../../region";
+
+const BASE = "https://www.kira.or.kr/memfind/main.do";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+export interface KiraRow {
+  ceo: string;
+  office: string;
+  address: string;
+  tel: string;
+  fax: string;
+}
+
+const CORP = /\(주\)|㈜|주식회사|\(유\)|유한회사|\(합\)|합자회사|\(사\)|\(재\)/g;
+/** 이름 맞추기용 값: 회사 형태 표시·띄어쓰기·기호를 뺀다. SQL 쪽 NAME_KEY_SQL과 같은 규칙 */
+export const nameKey = (s: string) => s.replace(CORP, "").replace(/[^0-9A-Za-z가-힣]/g, "").toLowerCase();
+const OFFICE_WORDS = /종합건축사사무소|건축사사무소|건축사무소|건축설계사무소/g;
+/** '건축사사무소' 같은 흔한 낱말까지 뺀 값(표기 순서가 다른 같은 사무소를 맞출 때) */
+export const coreKey = (s: string) => nameKey(s).replace(OFFICE_WORDS, "");
+
+/** 협회 검색어: 회사 형태·'건축사사무소'를 빼고 남은 낱말 중 가장 긴 것(협회는 이름 일부 일치로 찾는다) */
+export function searchTerm(name: string) {
+  const words = name
+    .replace(CORP, " ")
+    .replace(OFFICE_WORDS, " ")
+    .replace(/[^0-9A-Za-z가-힣\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+  return words.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+const text = (h: string) =>
+  h
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+
+export function parseKira(html: string): KiraRow[] {
+  const at = html.indexOf("사무실명");
+  if (at < 0) throw new Error("협회 검색 화면 구조가 바뀌었습니다(사무실명 칸 없음).");
+  const body = html.slice(at).match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? "";
+  const rows: KiraRow[] = [];
+  for (const tr of body.match(/<tr[\s\S]*?<\/tr>/gi) ?? []) {
+    const td = (tr.match(/<td[\s\S]*?<\/td>/gi) ?? []).map(text);
+    if (td.length < 3 || !td[1]) continue;
+    rows.push({ ceo: td[0], office: td[1], address: td[2], tel: td[3] ?? "", fax: td[4] ?? "" });
+  }
+  return rows;
+}
+
+/** 사무소명으로 찾는다(최대 maxPages쪽 = 10×쪽 수) */
+export async function searchOffices(term: string, maxPages = 5, timeoutMs = 8000): Promise<KiraRow[]> {
+  const all: KiraRow[] = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const url = `${BASE}?selectCheck=sc_mf_officeNameL&textValue=${encodeURIComponent(term)}&page=${page}`;
+    const res = await fetch(url, { headers: { "User-Agent": UA, Accept: "text/html" }, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
+    if (!res.ok) throw new Error(`협회 검색 응답 ${res.status}`);
+    const rows = parseKira(await res.text());
+    all.push(...rows);
+    if (rows.length < 10) break;
+  }
+  return all;
+}
+
+export interface OfficeMatch {
+  status: "ok" | "none" | "ambiguous";
+  row: KiraRow | null;
+  candidates: KiraRow[];
+}
+
+/**
+ * 공모 결과의 사무소 이름에 맞는 협회 등록 사무소를 고른다.
+ * 1) 이름이 같은(회사 형태·띄어쓰기 무시) 사무소 → 없으면 '건축사사무소' 낱말까지 무시하고 같은 사무소
+ * 2) 여럿이면 대표설계자 이름이 협회 성명과 같은 곳 → 그래도 여럿이면 입상 공모가 가장 많은 시·도에 있는 곳
+ */
+export function pickOffice(key: string, rows: KiraRow[], designers: string[], sidos: string[]): OfficeMatch {
+  let cand = rows.filter((r) => nameKey(r.office) === key);
+  if (!cand.length) {
+    const core = key.replace(OFFICE_WORDS, "");
+    if (core.length >= 2) cand = rows.filter((r) => coreKey(r.office) === core);
+  }
+  const uniq = [...new Map(cand.map((r) => [`${r.ceo}|${r.address}`, r])).values()];
+  if (!uniq.length) return { status: "none", row: null, candidates: [] };
+  if (uniq.length === 1) return { status: "ok", row: uniq[0], candidates: [] };
+  const ds = new Set(designers.map((d) => d.replace(/\s/g, "")).filter(Boolean));
+  const byName = uniq.filter((r) => ds.has(r.ceo.replace(/\s/g, "")));
+  if (byName.length === 1) return { status: "ok", row: byName[0], candidates: [] };
+  const pool = byName.length ? byName : uniq;
+  for (const sido of sidos) {
+    const want = regionOf(sido);
+    const inSido = pool.filter((r) => regionOf(r.address.split(" ")[0] ?? "") === want);
+    if (inSido.length === 1) return { status: "ok", row: inSido[0], candidates: [] };
+    if (inSido.length > 1) break; // 가장 많은 지역에 여럿이면 더 고르지 않는다
+  }
+  return { status: "ambiguous", row: null, candidates: pool.slice(0, 10) };
+}

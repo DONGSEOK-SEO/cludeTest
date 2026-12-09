@@ -1,10 +1,10 @@
-// 상단 메뉴: 입찰·낙찰 조회 / 지자체 수의계약 / 디딤돌 R&D 선정기업 / 건축 설계공모(설계공모·심사위원)
+// 상단 메뉴: 입찰·낙찰 조회 / 지자체 수의계약 / 디딤돌 R&D 선정기업 / 건축 설계공모(설계공모·심사위원·건축가)
 import Link from "next/link";
 
-export type NavKey = "bids" | "contracts" | "didimdol" | "competitions" | "juries";
+export type NavKey = "bids" | "contracts" | "didimdol" | "competitions" | "juries" | "architects";
 
 export default function SiteNav({ active }: { active: NavKey }) {
-  const comp = active === "competitions" || active === "juries";
+  const comp = active === "competitions" || active === "juries" || active === "architects";
   return (
     <nav className="site-nav" aria-label="메뉴">
       <Link href="/" aria-current={active === "bids" ? "page" : undefined}>
@@ -27,14 +27,17 @@ export default function SiteNav({ active }: { active: NavKey }) {
           <Link href="/competitions/juries" role="menuitem" aria-current={active === "juries" ? "page" : undefined}>
             심사위원
           </Link>
+          <Link href="/competitions/architects" role="menuitem" aria-current={active === "architects" ? "page" : undefined}>
+            건축가
+          </Link>
         </div>
       </div>
     </nav>
   );
 }
 
-/** 건축 설계공모 화면들 위의 하위 메뉴(설계공모 / 심사위원) */
-export function CompetitionsSubNav({ active }: { active: "competitions" | "juries" }) {
+/** 건축 설계공모 화면들 위의 하위 메뉴(설계공모 / 심사위원 / 건축가) */
+export function CompetitionsSubNav({ active }: { active: "competitions" | "juries" | "architects" }) {
   return (
     <nav className="sub-nav" aria-label="건축 설계공모 하위 메뉴">
       <Link href="/competitions" aria-current={active === "competitions" ? "page" : undefined}>
@@ -42,6 +45,9 @@ export function CompetitionsSubNav({ active }: { active: "competitions" | "jurie
       </Link>
       <Link href="/competitions/juries" aria-current={active === "juries" ? "page" : undefined}>
         심사위원
+      </Link>
+      <Link href="/competitions/architects" aria-current={active === "architects" ? "page" : undefined}>
+        건축가
       </Link>
     </nav>
   );
