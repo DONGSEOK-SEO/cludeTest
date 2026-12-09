@@ -43,7 +43,6 @@ const fee = (v: string | number | null) => (v == null || v === "" || !Number(v) 
 export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boolean; akey: string }) {
   const [d, setD] = useState<ArchitectDetail | null>(null);
   const [err, setErr] = useState<unknown>(null);
-  const [allJ, setAllJ] = useState(false);
 
   useEffect(() => {
     const c = new AbortController();
@@ -66,7 +65,6 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
 
   const { architect: a, office: o, stats: s } = d;
   const usageKnown = s.usages.reduce((x, y) => x + y.n, 0);
-  const jShown = allJ ? d.jurorLinks : d.jurorLinks.slice(0, 30);
   const years: JurorCount[] = (() => {
     const m = new Map<string, number>();
     for (const r of d.rows) if (r.notice_at) m.set(r.notice_at.slice(0, 4), (m.get(r.notice_at.slice(0, 4)) ?? 0) + 1);
@@ -192,8 +190,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
             <div>
-              <details className="fold sub">
-              <summary><b className="small">입상 공모를 심사한 위원 (총 {d.jurorLinks.length}명)</b></summary>
+              <b className="small">입상 공모를 심사한 위원 (총 {d.jurorLinks.length}명)</b>
               <div className="table-wrap" style={{ marginTop: 4 }}>
                 <table className="data">
                   <thead>
@@ -205,7 +202,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                     </tr>
                   </thead>
                   <tbody>
-                    {jShown.map((j) => (
+                    {d.jurorLinks.map((j) => (
                       <tr key={j.judge_no} className="main">
                         <td className="nowrap">
                           <Link href={jurorHref(j.judge_no)}>{j.name}</Link>
@@ -218,12 +215,6 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                   </tbody>
                 </table>
               </div>
-              {d.jurorLinks.length > jShown.length && (
-                <button type="button" className="link-btn small" onClick={() => setAllJ(true)}>
-                  {d.jurorLinks.length - jShown.length}명 더 보기
-                </button>
-              )}
-              </details>
             </div>
             <div>
               <b className="small">같은 공모에서 함께 입상한 사무소 (총 {d.coFirms.length}곳)</b>
