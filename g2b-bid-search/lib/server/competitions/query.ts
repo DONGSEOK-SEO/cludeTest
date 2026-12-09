@@ -12,6 +12,7 @@ import {
   isPhase,
 } from "../../competition-types";
 import { q } from "../db";
+import { archActFromText } from "./archAct";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const PAGE_SIZE = 50;
@@ -95,6 +96,8 @@ const COLS = `c.id, c.source, c.pbp_no, c.cycl, c.title, c.method, c.usage, c.sc
 type Row = Omit<CompetitionItem, "url">;
 export const withUrl = (r: Row): CompetitionItem => ({
   ...r,
+  // 사업범위가 아직 비어 있으면(다음 수집 전) 공모명에서 바로 계산해 보여 준다
+  arch_act: r.arch_act ?? archActFromText(r.title),
   url:
     r.source === "hub"
       ? hubDetailUrl(r.pbp_no, r.cycl, r.has_result)

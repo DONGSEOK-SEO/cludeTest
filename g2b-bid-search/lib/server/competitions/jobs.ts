@@ -380,7 +380,7 @@ async function collectG2bDocs(deadline: number) {
          method = COALESCE(method, $2), usage = COALESCE($3, usage), scale_m2 = COALESCE($4, scale_m2),
          construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
          reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
-         announce_date = COALESCE($11, announce_date),
+         announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12),
          status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
                        WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
        WHERE id = $1`,
@@ -396,6 +396,7 @@ async function collectG2bDocs(deadline: number) {
         info.submitEnd ?? null,
         info.reviewDate ?? null,
         info.announceDate ?? null,
+        info.archAct ?? null,
       ],
     );
     checked++;
@@ -588,8 +589,10 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
   for (const r of rows) {
     if (Date.now() > deadline) break;
     let found: DocJuror[] = r.names.map((name) => ({ name, org: null, reserve: false }));
+    let act: string | null = null;
     const merge = (text: string | null) => {
       if (!text) return 0;
+      act ??= extractInfo(text).archAct ?? null;
       const read = orgsForNames(text, r.names);
       found = found.map((j, k) => (j.org ? j : read[k].org ? read[k] : j));
       return read.filter((j) => j.org).length;
@@ -629,9 +632,10 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
     const n = found.filter((j) => j.org).length;
     if (n) withOrg++;
     orgs += n;
-    await q(`UPDATE competitions SET doc_jurors = $2::jsonb, docs_at = now() WHERE id = $1`, [
+    await q(`UPDATE competitions SET doc_jurors = $2::jsonb, docs_at = now(), arch_act = COALESCE(arch_act, $3) WHERE id = $1`, [
       r.id,
       JSON.stringify(found.map((j) => ({ name: j.name, org: j.org, reserve: j.org ? j.reserve : null }))),
+      act,
     ]);
     done.push(r.id);
     checked++;

@@ -4,6 +4,7 @@
 import "server-only";
 import type { CompetitionItem, JurorCount, JurorDetail, JurorListResult, JurorListRow, JurorQuery } from "../../competition-types";
 import { q } from "../db";
+import { archActFromText } from "./archAct";
 import { PHASE_SQL, withUrl } from "./query";
 
 const PAGE_SIZE = 50;
@@ -64,7 +65,7 @@ export async function listJurors(f: JurorQuery): Promise<JurorListResult> {
     rows: rows.map((r) => {
       const { total, ...rest } = r;
       void total;
-      return rest;
+      return { ...rest, last_act: rest.last_act ?? archActFromText(rest.last_title) };
     }),
     total: Number(rows[0]?.total ?? 0),
     page: f.page,
