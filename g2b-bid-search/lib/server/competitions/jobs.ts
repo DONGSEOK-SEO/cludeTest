@@ -950,6 +950,7 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   retryG2bNoJurors = false, // 명단 못 찾은 나라장터 공모만 첨부를 다시 읽기(pdf 읽기 추가 뒤 2026-12-10)
+  rereadG2bIds = [] as number[], // 이 나라장터 공모들만 명단을 지우고 첨부를 다시 읽기(읽기 규칙을 고친 뒤 잘못 읽힌 공모)
   skipSeoul = false,
   skipPlus = false,
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
@@ -1106,6 +1107,10 @@ export async function runCollect({
   }
   // 나라장터에서만 나온 공모의 심사위원(첨부 공고문). 남은 시간만큼, 못 한 것은 다음 실행에서
   try {
+    if (rereadG2bIds.length && !rereadG2bJurors) {
+      await q(`DELETE FROM competition_jurors WHERE competition_id = ANY($1::bigint[]) AND competition_id IN (SELECT id FROM competitions WHERE source = 'g2b')`, [rereadG2bIds]);
+      await q(`UPDATE competitions SET detail_at = NULL WHERE source = 'g2b' AND id = ANY($1::bigint[])`, [rereadG2bIds]);
+    }
     if (retryG2bNoJurors && !rereadG2bJurors) {
       await q(
         `UPDATE competitions c SET detail_at = NULL WHERE c.source = 'g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
