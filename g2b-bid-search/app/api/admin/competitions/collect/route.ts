@@ -2,7 +2,8 @@
 // 본문(선택): {"g2bDays": 90, "g2bApiDays": 14, "skipHub": false}
 // 나라장터 공고만 지난 기간까지 다시 채울 때: {"g2bApiDays": 200, "skipHub": true}
 // 나라장터 심사위원(첨부 공고문)만 이어서 채울 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true}
-// 프로젝트 서울(서울시 공모)만 건너뛸 때: "skipSeoul": true / 스코어러 플러스만 건너뛸 때: "skipPlus": true
+// 프로젝트 서울(서울시 공모)만 건너뛸 때: "skipSeoul": true
+// 스코어러 플러스에서 모았던 공모를 지울 때(한 번): "purgePlus": true
 // 세움터 심사위원 소속(첨부 pdf)만 몰아서 채울 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "skipSeoul": true, "eaisDocsSec": 220}
 // 명단 읽는 규칙을 고친 뒤 처음부터 다시 읽을 때: 위에 "rereadG2bJurors": true 추가(첫 호출에만)
 // 명단을 못 찾은 나라장터 공모만 다시 읽을 때: "retryG2bNoJurors": true (첫 호출에만)
@@ -15,12 +16,12 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   if (!checkSecret(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; skipPlus?: boolean; eaisDocsSec?: number };
+  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; purgePlus?: boolean; eaisDocsSec?: number };
   const g2bDays = Number.isFinite(b.g2bDays) ? Math.min(365, Math.max(7, Number(b.g2bDays))) : 90;
   const g2bApiDays = Number.isFinite(b.g2bApiDays) ? (Number(b.g2bApiDays) <= 0 ? 0 : Math.min(365, Math.max(7, Number(b.g2bApiDays)))) : 14;
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
     rereadG2bJurors: b.rereadG2bJurors === true, retryG2bNoJurors: b.retryG2bNoJurors === true,
-    rereadG2bIds: Array.isArray(b.rereadG2bIds) ? b.rereadG2bIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) : [], skipSeoul: b.skipSeoul === true, skipPlus: b.skipPlus === true,
+    rereadG2bIds: Array.isArray(b.rereadG2bIds) ? b.rereadG2bIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) : [], skipSeoul: b.skipSeoul === true, purgePlus: b.purgePlus === true,
     eaisDocsMs: Number.isFinite(b.eaisDocsSec) ? Math.min(230, Math.max(0, Number(b.eaisDocsSec))) * 1000 : 50_000,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 207 });

@@ -1,6 +1,6 @@
 "use client";
 // 건축 설계공모 > 심사위원 목록(스코어러 심사위원 목록과 같은 칸): 위촉·예비·기간별 횟수와 가장 최근 위촉 공모.
-// 이름을 누르면 심사위원 상세 페이지로 간다. 모두 건축 설계공모 DB(건축HUB·세움터·프로젝트 서울·스코어러 플러스·나라장터)에서 센 값이다.
+// 이름을 누르면 심사위원 상세 페이지로 간다. 모두 건축 설계공모 DB(건축HUB·세움터·프로젝트 서울·나라장터)에서 센 값이다.
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { JurorListResult, JurorQuery } from "@/lib/competition-types";
