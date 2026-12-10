@@ -4,18 +4,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
-  EAIS_LIST_URL,
   SOURCE_LABEL,
   PHASE_LABEL,
   STATUS_LABEL,
-  type CompetitionDetail,
   type CompetitionQuery,
   type CompetitionItem,
   type CompetitionListResult,
-  type JurorHistory,
 } from "@/lib/competition-types";
 import { downloadXlsx } from "./exportXlsx";
-import { errorText, getJson, shortWon, won } from "./format";
+import { errorText, getJson, shortWon } from "./format";
 import SiteNav, { CompetitionsSubNav } from "./SiteNav";
 
 interface Filters {
@@ -50,7 +47,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [exporting, setExporting] = useState(false);
-  const [openRow, setOpenRow] = useState<string | null>(null);
 
   useEffect(() => {
     const toLogin = () => router.push("/login");
@@ -105,13 +101,11 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
     setF(next);
     setApplied(next);
     setPage(1);
-    setOpenRow(null);
     window.history.pushState({ g2bComp: true, f: next, applied: next, page: 1 }, "");
   }
 
   function gotoPage(p: number) {
     setPage(p);
-    setOpenRow(null);
     window.history.pushState({ g2bComp: true, f, applied, page: p }, "");
   }
 
@@ -314,7 +308,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
             <table className="data">
               <thead>
                 <tr>
-                  <th aria-label="펼치기" />
                   <th>공고일</th>
                   <th>상태</th>
                   <th>공모명</th>
@@ -332,21 +325,9 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
               </thead>
               <tbody>
                 {(data?.rows ?? []).map((d) => {
-                  const isOpen = openRow === d.id;
                   return (
                     <Fragment key={d.id}>
                       <tr className="main">
-                        <td>
-                          <button
-                            type="button"
-                            className="expander"
-                            aria-expanded={isOpen}
-                            aria-label={isOpen ? "상세 닫기" : "상세 보기"}
-                            onClick={() => setOpenRow(isOpen ? null : d.id)}
-                          >
-                            {isOpen ? "▼" : "▶"}
-                          </button>
-                        </td>
                         <td className="nowrap">{day(d.notice_at)}</td>
                         <td className="nowrap">
                           <span className={`tag${(d.phase ?? d.status) === "done" ? " warn" : ""}`}>{statusText(d)}</span>
@@ -377,14 +358,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                         </td>
                         <td className="winner">{d.winner_company ?? ""}</td>
                       </tr>
-                      {isOpen && (
-                        <tr className="expand">
-                          <td />
-                          <td colSpan={13}>
-                            <DetailView id={d.id} onJuror={(name) => apply({ ...EMPTY, juror: name })} />
-                          </td>
-                        </tr>
-                      )}
                     </Fragment>
                   );
                 })}
@@ -426,212 +399,4 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
 function shorten(names: string, n: number) {
   const list = names.split(", ");
   return list.length > n ? `${list.slice(0, n).join(", ")} 외 ${list.length - n}명` : names;
-}
-
-/** 펼친 행: 공모 정보·일정·심사위원·당선작 */
-function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => void }) {
-  const [d, setD] = useState<CompetitionDetail | null>(null);
-  const [err, setErr] = useState<unknown>(null);
-  const [history, setHistory] = useState<JurorHistory | null>(null);
-  const [historyErr, setHistoryErr] = useState<unknown>(null);
-
-  useEffect(() => {
-    const c = new AbortController();
-    getJson<CompetitionDetail>(`/api/competitions/detail?id=${id}`, c.signal).then(setD, (e) => (e as Error).name !== "AbortError" && setErr(e));
-    return () => c.abort();
-  }, [id]);
-
-  async function showHistory(judgeNo: string) {
-    setHistoryErr(null);
-    try {
-      setHistory(await getJson<JurorHistory>(`/api/competitions/juror?no=${encodeURIComponent(judgeNo)}`));
-    } catch (e) {
-      setHistoryErr(e);
-    }
-  }
-
-  if (err) return <div className="notice error">{errorText(err)}</div>;
-  if (!d) return <div className="small muted">불러오는 중…</div>;
-  const it = d.item;
-  return (
-    <div style={{ display: "grid", gap: 14, padding: "6px 0" }}>
-      <div>
-        <Link href={`/competitions/${id}`} className="btn chip" style={{ textDecoration: "none" }}>
-          상세 페이지 열기(심사위원·공모 분석) →
-        </Link>
-      </div>
-      <dl className="detail-grid">
-        <dt>공고번호</dt>
-        <dd>
-          {it.pbp_no} <span className="tag">{SOURCE_LABEL[it.source]}</span>
-        </dd>
-        {it.location && (
-          <>
-            <dt>위치</dt>
-            <dd>{it.location}</dd>
-          </>
-        )}
-        {(it.org_type || d.dept) && (
-          <>
-            <dt>발주기관</dt>
-            <dd>
-              {it.org_name}
-              {d.dept && d.dept !== it.org_name ? ` (${d.dept})` : ""}
-              {it.org_type && <span className="tag">{it.org_type}</span>}
-            </dd>
-          </>
-        )}
-        {(it.usage || it.arch_act) && (
-          <>
-            <dt>용도·행위·규모</dt>
-            <dd>
-              {[it.usage, it.arch_act, num(it.scale_m2) ? `${num(it.scale_m2)!.toLocaleString()}㎡` : ""].filter(Boolean).join(" · ")}
-            </dd>
-          </>
-        )}
-        <dt>금액</dt>
-        <dd>
-          {[
-            num(it.total_cost) ? `총사업비 ${won(num(it.total_cost))}원` : "",
-            num(it.construct_cost) ? `예정공사비 ${won(num(it.construct_cost))}원` : "",
-            num(it.design_fee) ? `예정설계비 ${won(num(it.design_fee))}원` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ") || "-"}
-        </dd>
-      </dl>
-
-      {d.schedule.length > 0 && (
-        <div>
-          <b className="small">일정</b>
-          <ul className="files small" style={{ columns: 2, marginTop: 4 }}>
-            {d.schedule.map((s) => (
-              <li key={s.name}>
-                {s.name}: {s.date}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {d.jurors.length > 0 && (
-        <div>
-          <b className="small">심사위원 ({d.jurors.length}명)</b>
-          <div className="table-wrap" style={{ marginTop: 4 }}>
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>이름</th>
-                  <th>소속·직위</th>
-                  <th>전문분야</th>
-                  <th className="num">심사 이력</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.jurors.map((j) => (
-                  <tr key={j.judge_no} className="main">
-                    <td className="nowrap">
-                      <a href={`/competitions/juries/${encodeURIComponent(j.judge_no)}`} title="심사위원 상세·관계 데이터">
-                        {j.name}
-                      </a>
-                      {j.reserve && <span className="tag warn">예비</span>}
-                    </td>
-                    <td>{[j.org, j.position].filter(Boolean).join(" / ")}</td>
-                    <td className="small">{j.fields.join(", ")}</td>
-                    <td className="num">
-                      <button type="button" className="link-btn" onClick={() => showHistory(j.judge_no)} title="이 심사위원이 심사한 공모 보기">
-                        {j.history_count}건
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {Boolean(historyErr) && <div className="notice error">{errorText(historyErr)}</div>}
-          {history && (
-            <div className="notice info" style={{ marginTop: 8 }}>
-              <b>
-                {history.juror.name}
-                {history.juror.org ? ` (${history.juror.org})` : ""} 심사 이력 {history.rows.length}건
-              </b>{" "}
-              <button type="button" className="link-btn" onClick={() => onJuror(history.juror.name)}>
-                목록에서 보기
-              </button>{" "}
-              <button type="button" className="link-btn" onClick={() => setHistory(null)}>
-                닫기
-              </button>
-              <ul className="files small" style={{ marginTop: 6 }}>
-                {history.rows.map((r) => (
-                  <li key={r.id}>
-                    {day(r.notice_at)} · <a href={r.url} target="_blank" rel="noreferrer">{r.title}</a> · {r.org_name}
-                    {r.reserve ? " · 예비" : ""}
-                    {r.winner_company ? ` · 당선: ${r.winner_company}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-
-      {d.winners.length > 0 && (
-        <div>
-          <b className="small">당선·입상작</b>
-          <div className="table-wrap" style={{ marginTop: 4 }}>
-            <table className="data">
-              <thead>
-                <tr>
-                  <th>순위</th>
-                  <th>대표업체</th>
-                  <th>대표설계자</th>
-                  <th>작품 설명</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.winners.map((w) => (
-                  <tr key={w.rank_sn} className="main">
-                    <td className="nowrap">{w.award ?? `${w.rank_sn}등`}</td>
-                    <td className="winner">{w.company}</td>
-                    <td className="nowrap">{w.designer}</td>
-                    <td className="small">{w.description}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {d.purpose && (
-        <details>
-          <summary className="small">설계공모 목적·주안점</summary>
-          <p className="small" style={{ whiteSpace: "pre-wrap", margin: "6px 0 0" }}>
-            {d.purpose}
-          </p>
-        </details>
-      )}
-      {it.source === "g2b" && (
-        <div className="small muted">
-          나라장터 공고의 개요·일정·심사위원은 첨부된 공고문·지침서에서 자동으로 읽은 값입니다. 양식에 따라 빠지거나 틀릴 수 있으니 중요한 값은 원문 공고문에서 확인하세요(명단을 늦게 공개하는 공모는 비어 있을 수 있음).
-        </div>
-      )}
-      {it.source === "eais" && (
-        <div className="small muted">
-          세움터 공공건축 설계공모 정보입니다. 세움터는 심사위원 이름만 공개해서, 소속은 첨부 공고문·지침서(조달청 대행 공모는 나라장터 심사 지침)에서 읽은 값이고 못 읽으면 비어 있습니다. 같은 이름은 한 사람으로 셀 수 있습니다.{" "}
-          <a href={EAIS_LIST_URL} target="_blank" rel="noreferrer">
-            세움터에서 보기
-          </a>
-          {it.link_url && (
-            <>
-              {" · "}
-              <a href={it.link_url} target="_blank" rel="noreferrer">
-                발주기관 공고 원문
-              </a>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
 }
