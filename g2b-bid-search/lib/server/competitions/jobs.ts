@@ -349,15 +349,21 @@ async function collectG2bDocs(deadline: number) {
     if (Date.now() > deadline) break;
     // 공고문(개요·일정이 모여 있음) → 지침서 → 심사 지침(명단) 순으로, hwp·hwpx만
     const rank = (n: string) => (/공고/.test(n) ? 0 : /지침/.test(n) && !/심사/.test(n) ? 1 : 2);
-    const cands = r.files.filter((f) => /\.hwpx?$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name)).sort((a, b) => rank(a.name) - rank(b.name));
+    // pdf도 읽는다(명단이 공모지침서 pdf에만 있는 공모가 있음, 2026-12-10 영광군 군서면). 같은 문서의 hwp가 있으면 pdf는 건너뛴다
+    const base = (n: string) => n.replace(/\.(hwpx?|pdf)$/i, "").replace(/\s+/g, "");
+    const hwpBases = new Set(r.files.filter((f) => /\.hwpx?$/i.test(f.name)).map((f) => base(f.name)));
+    const cands = r.files
+      .filter((f) => /\.(hwpx?|pdf)$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name))
+      .filter((f) => !/\.pdf$/i.test(f.name) || !hwpBases.has(base(f.name)))
+      .sort((a, b) => rank(a.name) - rank(b.name));
     let jurors: ReturnType<typeof extractJurors> = [];
     const info: DocInfo = {};
-    for (const f of cands.slice(0, 4)) {
+    for (const f of cands.slice(0, 5)) {
       if (Date.now() > deadline) break;
       try {
         downloads++;
         const buf = await download(f.url);
-        const text = buf ? docText(f.name, buf) : null;
+        const text = !buf ? null : /\.pdf$/i.test(f.name) || buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(buf) : docText(f.name, buf);
         if (!text) continue;
         if (!jurors.length && !r.has_jurors) jurors = extractJurors(text);
         // 먼저 읽은 파일(공고문)의 값이 우선
@@ -943,6 +949,7 @@ export async function runCollect({
   skipHub = false,
   skipEais = false,
   rereadG2bJurors = false,
+  retryG2bNoJurors = false, // 명단 못 찾은 나라장터 공모만 첨부를 다시 읽기(pdf 읽기 추가 뒤 2026-12-10)
   skipSeoul = false,
   skipPlus = false,
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
@@ -1099,6 +1106,12 @@ export async function runCollect({
   }
   // 나라장터에서만 나온 공모의 심사위원(첨부 공고문). 남은 시간만큼, 못 한 것은 다음 실행에서
   try {
+    if (retryG2bNoJurors && !rereadG2bJurors) {
+      await q(
+        `UPDATE competitions c SET detail_at = NULL WHERE c.source = 'g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)`,
+      );
+    }
     if (rereadG2bJurors) {
       // 명단 읽는 규칙을 고친 뒤 다시 읽을 때: 첨부에서 읽은 명단(나라장터 행)만 지우고 처음부터
       await q(`DELETE FROM competition_jurors j USING competitions c WHERE c.id = j.competition_id AND c.source = 'g2b'`);

@@ -5,6 +5,7 @@
 // 프로젝트 서울(서울시 공모)만 건너뛸 때: "skipSeoul": true / 스코어러 플러스만 건너뛸 때: "skipPlus": true
 // 세움터 심사위원 소속(첨부 pdf)만 몰아서 채울 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "skipSeoul": true, "eaisDocsSec": 220}
 // 명단 읽는 규칙을 고친 뒤 처음부터 다시 읽을 때: 위에 "rereadG2bJurors": true 추가(첫 호출에만)
+// 명단을 못 찾은 나라장터 공모만 다시 읽을 때: "retryG2bNoJurors": true (첫 호출에만)
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";
 import { runCollect } from "@/lib/server/competitions/jobs";
@@ -13,11 +14,11 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   if (!checkSecret(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; skipSeoul?: boolean; skipPlus?: boolean; eaisDocsSec?: number };
+  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; skipSeoul?: boolean; skipPlus?: boolean; eaisDocsSec?: number };
   const g2bDays = Number.isFinite(b.g2bDays) ? Math.min(365, Math.max(7, Number(b.g2bDays))) : 90;
   const g2bApiDays = Number.isFinite(b.g2bApiDays) ? (Number(b.g2bApiDays) <= 0 ? 0 : Math.min(365, Math.max(7, Number(b.g2bApiDays)))) : 14;
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
-    rereadG2bJurors: b.rereadG2bJurors === true, skipSeoul: b.skipSeoul === true, skipPlus: b.skipPlus === true,
+    rereadG2bJurors: b.rereadG2bJurors === true, retryG2bNoJurors: b.retryG2bNoJurors === true, skipSeoul: b.skipSeoul === true, skipPlus: b.skipPlus === true,
     eaisDocsMs: Number.isFinite(b.eaisDocsSec) ? Math.min(230, Math.max(0, Number(b.eaisDocsSec))) * 1000 : 50_000,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 207 });

@@ -293,9 +293,11 @@ function scan(lines: string[], from: number): DocJuror[] {
   let reserveMode = false;
   let header = false; // "성명" 머리를 봤는가
   let orgAfter: boolean | null = null; // 소속 칸이 이름 칸 뒤에 있는가(머리로 판단)
+  let tableRows = false; // 한 줄에 여러 칸인 표 행에서 이름을 읽었는가
   for (let i = from; i < Math.min(lines.length, from + 70); i++) {
     const line = lines[i].trim();
-    if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line))) break;
+    // 명단 뒤의 안내문("※ … 변경 선정", "4) 설계공모 참가자는 …")에서 멈춘다
+    if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line) || (/^\d+\)\s+\S/.test(line) && line.length > 25) || /^※/.test(line))) break;
     if (!line) continue;
     const cells = line.split("|").map((c) => c.trim()).filter(Boolean);
     if (cells.some((c) => /^성\s*명$|^성\s*함$|^이\s*름$/.test(c))) {
@@ -320,7 +322,10 @@ function scan(lines: string[], from: number): DocJuror[] {
       if (k < 0) continue;
       const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? null;
       out.push({ name: nameOf(cells[k], strict)!, org, reserve: reserveMode || cells.some((c) => /예비/.test(c)) });
+      tableRows = true;
     } else {
+      // 한 줄에 칸이 여럿인 표(pdf·hwpx)에서 이미 이름을 읽었으면, 칸 하나짜리 줄은 표 밖의 글(줄바꿈된 안내문)이다
+      if (tableRows) continue;
       const n = nameOf(line, strict);
       if (!n) continue;
       // hwp는 칸이 한 줄씩: 이름 다음 한두 줄(소속·비고)에 "예비"가 있으면 예비 위원
@@ -353,7 +358,10 @@ export function extractJurors(text: string): DocJuror[] {
   let best: DocJuror[] = [];
   let bestScore = 0;
   for (let i = 0; i < lines.length; i++) {
-    if (!/심사\s*위원/.test(lines[i]) || !/명단|□|■|◦|○/.test(lines[i])) continue;
+    // 명단 제목: "심사위원 명단", "□ 심사위원 …", 또는 바로 아래(3줄 안)에 "성명" 머리가 있는 "3) 심사위원 선정 및 공개" 같은 줄
+    if (!/심사\s*위원/.test(lines[i])) continue;
+    const headerBelow = lines.slice(i + 1, i + 4).some((l) => /(?:^|\|)\s*(?:성\s*명|성\s*함|이\s*름)\s*(?:\||$)/.test(l));
+    if (!/명단|□|■|◦|○/.test(lines[i]) && !headerBelow) continue;
     const got = scan(lines, i);
     const uniq = [...new Map(got.map((j) => [j.name, j])).values()];
     // 진짜 명단은 거의 모두 소속이 있다. 신청서 서식(전화번호·소재지 …)을 명단으로 잘못 읽지 않도록 소속 있는 사람 수로 고른다
