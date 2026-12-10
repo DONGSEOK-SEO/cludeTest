@@ -23,7 +23,7 @@ interface Filters {
   method: string;
   usage: string;
   sido: string;
-  source: "" | "hub" | "eais" | "seoul" | "plus" | "g2b";
+  source: "" | "hub" | "eais" | "seoul" | "g2b";
   from: string;
   to: string;
 }
@@ -192,8 +192,8 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
       <main className="wrap">
         <CompetitionsSubNav active="competitions" />
         <p className="intro">
-          공공 건축 설계공모를 건축HUB(국토교통부 건축서비스산업 정보체계), 세움터 공공건축 설계공모, 서울시 프로젝트 서울, 스코어러 플러스(발주처가 운영을 맡긴 공모), 나라장터에서 매일 모아 공모 정보·일정·심사위원·당선작을
-          함께 보여 줍니다. 같은 공모는 한 번만 보입니다(건축HUB → 세움터 → 프로젝트 서울 → 스코어러 플러스 → 나라장터 순).
+          공공 건축 설계공모를 건축HUB(국토교통부 건축서비스산업 정보체계), 세움터 공공건축 설계공모, 서울시 프로젝트 서울, 나라장터에서 매일 모아 공모 정보·일정·심사위원·당선작을
+          함께 보여 줍니다. 같은 공모는 한 번만 보입니다(건축HUB → 세움터 → 프로젝트 서울 → 나라장터 순).
         </p>
         <div className="notice info">
           <b>데이터 수집 현황</b>{" "}
@@ -230,7 +230,6 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                 ["hub", "건축HUB"],
                 ["eais", "세움터"],
                 ["seoul", "프로젝트 서울"],
-                ["plus", "스코어러 플러스"],
                 ["g2b", "나라장터만"],
               ] as const
             ).map(([v, label]) => (

@@ -354,7 +354,7 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
         {ins && <CompetitionAnalysis d={d} ins={ins} />}
 
         <div className="notice info small">
-          이 페이지의 정보는 공고 때 공개된 자료(건축HUB·세움터·프로젝트 서울·스코어러 플러스·나라장터 공고와 첨부 공고문)를 기준으로 모았습니다. 공고 뒤 바뀐 내용은 발주기관 원문에서
+          이 페이지의 정보는 공고 때 공개된 자료(건축HUB·세움터·프로젝트 서울·나라장터 공고와 첨부 공고문)를 기준으로 모았습니다. 공고 뒤 바뀐 내용은 발주기관 원문에서
           확인하세요. 분석 지표는 이 화면에 모인 공모만으로 계산한 참고값입니다.
         </div>
       </div>
