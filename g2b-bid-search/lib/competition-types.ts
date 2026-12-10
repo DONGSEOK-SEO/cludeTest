@@ -8,7 +8,7 @@ export interface CompetitionQuery {
   method: string; // 공모방식 (일반/제안/2단계 …)
   usage: string; // 건축물 주용도
   sido: string; // 위치 시도
-  source: "" | "hub" | "eais" | "seoul" | "g2b";
+  source: "" | "hub" | "eais" | "seoul" | "plus" | "g2b";
   from: string; // 공고일 YYYY-MM-DD
   to: string;
   page: number;
@@ -16,7 +16,7 @@ export interface CompetitionQuery {
 
 export interface CompetitionItem {
   id: string;
-  source: "hub" | "eais" | "seoul" | "g2b";
+  source: "hub" | "eais" | "seoul" | "plus" | "g2b";
   pbp_no: string; // 건축HUB 공고번호 또는 나라장터 공고번호
   cycl: string;
   title: string;
@@ -131,7 +131,7 @@ export function competitionPhase(
   return null;
 }
 
-export const SOURCE_LABEL = { hub: "건축HUB", eais: "세움터", seoul: "프로젝트 서울", g2b: "나라장터" } as const;
+export const SOURCE_LABEL = { hub: "건축HUB", eais: "세움터", seoul: "프로젝트 서울", plus: "스코어러 플러스", g2b: "나라장터" } as const;
 
 /** 건축HUB 설계공모 상세 화면 (로그인 없이 열림). 결과가 나온 공모는 결과 화면(detailMode=I) */
 export const hubDetailUrl = (pbpNo: string, cycl: string | number, result = false) =>

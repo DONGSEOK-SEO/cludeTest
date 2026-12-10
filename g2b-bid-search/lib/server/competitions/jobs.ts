@@ -16,6 +16,7 @@ import { callAll, callPage, str, num as g2bNum } from "../g2b";
 import { EAIS_TABS, EaisClient, eaisFileUrl, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
+import { PlusClient, plusUrl } from "./plus";
 import { ensureSchema } from "./schema";
 
 const sidoOf = (loc: string | null | undefined) => (loc ? loc.trim().split(/\s+/)[0] || null : null);
@@ -741,6 +742,74 @@ async function collectSeoul(deadline: number) {
   return { listed: list.length, details, queued: queue.length, jurorRows, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
+/** 교육청 이름이면 교육청, 아니면 비워 둔다(스코어러 플러스 화면엔 기관 구분이 없다) */
+const orgTypeOf = (org: string | null) => (org && /교육(?:지원)?청|교육원/.test(org) ? "교육청" : null);
+
+/**
+ * 스코어러 플러스: 첫 화면의 공모 전부(진행 중 + 종료). 상세는 처음 보는 것, 진행 중인데 72시간 지난 것, 끝났는데 아직 진행중으로 둔 것만 다시 받는다.
+ */
+async function collectPlus(deadline: number) {
+  const client = new PlusClient();
+  const list = await client.list();
+  if (!list.length) throw new Error("스코어러 플러스 목록이 비어 있습니다(화면 구조가 바뀌었을 수 있음).");
+  const stored = new Map(
+    (
+      await q<{ id: string; pbp_no: string; status: string | null; detail_at: string | null }>(
+        `SELECT id, pbp_no, status, detail_at::text FROM competitions WHERE source='plus'`,
+      )
+    ).map((r) => [r.pbp_no, r]),
+  );
+  const ids = await q<{ id: string; pbp_no: string }>(
+    `INSERT INTO competitions (source, pbp_no, cycl, title, status, link_url)
+     SELECT 'plus', t.slug, '1', t.title, t.status, t.link
+       FROM unnest($1::text[], $2::text[], $3::text[], $4::text[]) AS t(slug, title, status, link)
+     ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET link_url=EXCLUDED.link_url, fetched_at=now(),
+       status=CASE WHEN EXCLUDED.status = 'done' THEN 'done' ELSE competitions.status END
+     RETURNING id, pbp_no`,
+    [list.map((i) => i.slug), list.map((i) => i.title), list.map((i) => (i.ended ? "done" : "ongoing")), list.map((i) => plusUrl(i.slug))],
+  );
+  const idOf = new Map(ids.map((r) => [r.pbp_no, r.id]));
+  const stale = (at: string | null) => !at || Date.now() - new Date(at).getTime() > 72 * 3600_000;
+  const queue = list.filter((i) => {
+    const st = stored.get(i.slug);
+    return !st?.detail_at || (!i.ended && stale(st.detail_at)) || (i.ended && st.status !== "done");
+  });
+  let details = 0;
+  let jurorRows = 0;
+  const errors: string[] = [];
+  for (const it of queue) {
+    if (Date.now() > deadline) break;
+    const cid = idOf.get(it.slug);
+    if (!cid) continue;
+    try {
+      const d = await client.detail(it.slug);
+      const status = it.ended || passedKst(d.submitEnd) ? "done" : "ongoing";
+      await q(
+        `UPDATE competitions SET title=COALESCE($2, title), org_name=$3, org_type=$4, location=$5, sido=$6, method=$7, usage=$8, scale_m2=$9,
+           construct_cost=$10, design_fee=$11, notice_at=$12, notice_date=substr($12, 1, 10)::date, reg_end=$13, submit_end=$14,
+           review_date=$15::date, announce_date=$16, schedule=$17, status=$18, detail_at=now() WHERE id=$1`,
+        [cid, d.title, d.org, orgTypeOf(d.org), d.location, sidoOf(d.location), d.method, d.usage, d.scale, d.constructCost, d.designFee,
+          d.noticeAt, d.regEnd, d.submitEnd, d.reviewDate, d.announceDate, JSON.stringify(d.schedule), status],
+      );
+      if (d.jurors.length) {
+        await q(`DELETE FROM competition_jurors WHERE competition_id = $1`, [cid]);
+        const idFor = await jurorIds(d.jurors.map((j) => j.name));
+        await q(
+          `INSERT INTO competition_jurors (competition_id, judge_no, name, org, reserve, ord)
+           SELECT $1, t.no, t.nm, t.org, t.rs, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::int[]) AS t(no, nm, org, rs, ord)
+           ON CONFLICT DO NOTHING`,
+          [cid, d.jurors.map((j) => idFor(j.name)), d.jurors.map((j) => j.name), d.jurors.map((j) => j.org), d.jurors.map((j) => j.reserve), d.jurors.map((_, k) => k)],
+        );
+        jurorRows += d.jurors.length;
+      }
+      details++;
+    } catch (e) {
+      errors.push(`${it.slug}: ${(e as Error).message}`);
+    }
+  }
+  return { listed: list.length, details, queued: queue.length, jurorRows, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+}
+
 interface DupRow {
   id: string;
   source: string;
@@ -750,7 +819,7 @@ interface DupRow {
 }
 
 /**
- * 같은 공모가 여러 출처에 있으면 하나만 보이게 한다(dup_of). 우선순위: 건축HUB(심사위원·당선작 상세) > 세움터 > 프로젝트 서울 > 나라장터
+ * 같은 공모가 여러 출처에 있으면 하나만 보이게 한다(dup_of). 우선순위: 건축HUB(심사위원·당선작 상세) > 세움터 > 프로젝트 서울 > 스코어러 플러스 > 나라장터
  * - 나라장터: 같은 기관이 같은 공모를 공고번호를 바꿔 다시 낸 것(재공고)은 가장 최근 것만 남긴다
  * - 이름 비교(titleKey 앞 8글자)와 공고일 60일 안쪽으로 같은 공모를 찾는다
  */
@@ -799,6 +868,15 @@ async function markDuplicates() {
     target.set(r.id, t);
   }
   const seoulShown = seoul.filter((r) => !target.get(r.id));
+  // 스코어러 플러스: 위 출처에 같은 공모가 있으면 숨긴다
+  const plus = rows.filter((r) => r.source === "plus");
+  let plusLinked = 0;
+  for (const r of plus) {
+    const t = find(hub, r) ?? find(eaisShown, r) ?? find(seoulShown, r) ?? findLoose(hub, r) ?? findLoose(eaisShown, r) ?? findLoose(seoulShown, r);
+    if (t) plusLinked++;
+    target.set(r.id, t);
+  }
+  const plusShown = plus.filter((r) => !target.get(r.id));
   const keeper = new Map<string, string>();
   let g2bLinked = 0;
   let repeated = 0;
@@ -809,7 +887,8 @@ async function markDuplicates() {
     else {
       keeper.set(key, g.id);
       t =
-        find(hub, g) ?? find(eaisShown, g) ?? find(seoulShown, g) ?? findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g);
+        find(hub, g) ?? find(eaisShown, g) ?? find(seoulShown, g) ?? find(plusShown, g) ??
+        findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g) ?? findLoose(plusShown, g);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
@@ -828,6 +907,8 @@ async function markDuplicates() {
     eaisOnly: eais.length - eaisInHub,
     seoulLinked,
     seoulOnly: seoul.length - seoulLinked,
+    plusLinked,
+    plusOnly: plus.length - plusLinked,
     g2bLinked,
     g2bRepeated: repeated,
     g2bOnly: g2b.length - g2bLinked - repeated,
@@ -863,6 +944,7 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   skipSeoul = false,
+  skipPlus = false,
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
   architectsMs = 30_000, // 대한건축사협회에서 사무소 주소 찾기에 쓸 시간. 0이면 건너뜀
 } = {}) {
@@ -885,8 +967,14 @@ export async function runCollect({
     ok = false;
     summary.seoul = { error: (e as Error).message };
   }
+  try {
+    summary.plus = skipPlus ? { skipped: "스코어러 플러스 건너뜀" } : await collectPlus(Date.now() + 25_000);
+  } catch (e) {
+    ok = false;
+    summary.plus = { error: (e as Error).message };
+  }
   // 뒤의 나라장터·중복 정리에 쓸 시간을 남긴다
-  const hubBudget = budgetMs - 45_000;
+  const hubBudget = budgetMs - 45_000 - (skipPlus ? 0 : 10_000);
   try {
     if (skipHub) throw new Error("건축HUB 건너뜀(요청)");
     await hub.open();
