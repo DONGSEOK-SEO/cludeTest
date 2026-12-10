@@ -1,5 +1,6 @@
 "use client";
 // 건축 설계공모 화면. 건축HUB(국토교통부)·세움터 공공건축 설계공모와 나라장터 설계공모 공고를 모은 DB에서만 읽는다.
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import {
@@ -58,8 +59,17 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
   }, [router]);
 
   // 뒤로가기를 누르면 그 전 조회 조건으로 돌아가게 한다
+  // 상세 페이지의 '더보기'처럼 주소에 조건(?usage=…&sido=…)이 있으면 그 조건으로 연다
   useEffect(() => {
-    window.history.replaceState({ g2bComp: true, f: EMPTY, applied: EMPTY, page: 1 }, "");
+    const p = new URLSearchParams(window.location.search);
+    const init = { ...EMPTY };
+    for (const k of ["q", "juror", "winner", "method", "usage", "sido"] as const) init[k] = (p.get(k) ?? "").slice(0, 100);
+    const changed = JSON.stringify(init) !== JSON.stringify(EMPTY);
+    if (changed) {
+      setF(init);
+      setApplied(init);
+    }
+    window.history.replaceState({ g2bComp: true, f: init, applied: init, page: 1 }, "");
   }, []);
 
   useEffect(() => {
@@ -341,7 +351,9 @@ export default function CompetitionsApp({ authEnabled }: { authEnabled: boolean 
                           <span className={`tag${(d.phase ?? d.status) === "done" ? " warn" : ""}`}>{statusText(d)}</span>
                         </td>
                         <td className="name">
-                          {d.title}
+                          <Link href={`/competitions/${d.id}`} title="공모 상세 페이지">
+                            {d.title}
+                          </Link>
                           {d.source !== "hub" && <span className="tag">{SOURCE_LABEL[d.source]}</span>}
                         </td>
                         <td className="nowrap">
@@ -442,6 +454,11 @@ function DetailView({ id, onJuror }: { id: string; onJuror: (name: string) => vo
   const it = d.item;
   return (
     <div style={{ display: "grid", gap: 14, padding: "6px 0" }}>
+      <div>
+        <Link href={`/competitions/${id}`} className="btn chip" style={{ textDecoration: "none" }}>
+          상세 페이지 열기(심사위원·공모 분석) →
+        </Link>
+      </div>
       <dl className="detail-grid">
         <dt>공고번호</dt>
         <dd>
