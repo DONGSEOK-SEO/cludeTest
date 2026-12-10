@@ -10,6 +10,15 @@ export const phaseText = (phase: Phase | null, status: "ongoing" | "done") => (p
 export const jurorHref = (no: string) => `/competitions/juries/${encodeURIComponent(no)}`;
 export const architectHref = (key: string) => `/competitions/architects/${encodeURIComponent(key)}`;
 
+/** 소속 이름으로 직군을 어림한다(꼬리표용) */
+export function roleOf(org: string | null) {
+  if (!org) return null;
+  if (/대학|학과|학부|교수/.test(org)) return "교수";
+  if (/건축사|사무소|건축|아키텍|ARCH|architect/i.test(org)) return "건축가";
+  if (/시청|도청|구청|군청|교육청|청$|공사|공단|시$|도$|군$|구$|부$|처$|원$/.test(org)) return "공공기관";
+  return "기타";
+}
+
 export function Disclaimer() {
   return (
     <div className="notice info small">
@@ -20,7 +29,7 @@ export function Disclaimer() {
 }
 
 /** 빌드톡 머리글 + 건축 설계공모 하위 메뉴. 로그인이 풀리면 로그인 화면으로 */
-export function JuryShell({ authEnabled, children, active = "juries" }: { authEnabled: boolean; children: React.ReactNode; active?: "juries" | "architects" }) {
+export function JuryShell({ authEnabled, children, active = "juries" }: { authEnabled: boolean; children: React.ReactNode; active?: "competitions" | "juries" | "architects" }) {
   const router = useRouter();
   useEffect(() => {
     const toLogin = () => router.push("/login");

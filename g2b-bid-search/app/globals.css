@@ -935,3 +935,47 @@ details.fold > summary::after { content: "펼치기"; font-size: 12px; color: va
 details.fold[open] > summary::after { content: "접기"; }
 details.fold[open] > summary { margin-bottom: 8px; }
 details.fold.sub > summary::after { margin-left: 8px; }
+
+/* 설계공모 상세 페이지 */
+.cdetail { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.cdetail h3 { margin: 0 0 10px; font-size: 16px; }
+.cdetail h4 { margin: 14px 0 6px; }
+.chead h2 { margin: 8px 0 6px; font-size: 26px; line-height: 1.3; color: var(--navy); word-break: keep-all; }
+.chead .tag.big { font-size: 13px; padding: 3px 10px; background: #e5484d; color: #fff; border-color: #e5484d; }
+.chead .tag.big.warn { background: var(--line-strong); color: var(--text); border-color: var(--line-strong); }
+.chead-sub { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.chead-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.chead-actions .btn { text-decoration: none; }
+.ctwo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; scroll-margin-top: 50px; }
+.ccol-main, .ccol-side { display: grid; gap: 14px; }
+@media (max-width: 900px) { .ctwo { grid-template-columns: minmax(0, 1fr); } .chead h2 { font-size: 20px; } }
+#jury, #analysis { scroll-margin-top: 50px; }
+.jcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 560px) { .jcards { grid-template-columns: minmax(0, 1fr); } }
+.jcard { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: inherit; background: #fff; }
+.jcard:hover { border-color: var(--brand-line); background: var(--brand-softer); }
+.jcard.reserve { background: #fafafa; }
+.jname { font-weight: 700; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.jcount { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--brand-soft); color: var(--brand-strong); }
+.corg { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.crecent { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.crecent li { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.crecent .name { font-weight: 600; }
+.cbar { display: block; height: 8px; border-radius: 4px; background: var(--brand-soft); min-width: 50px; margin: 2px 0; }
+.cbar > span { display: block; height: 100%; border-radius: 4px; }
+.csplit { display: block; height: 10px; border-radius: 4px; background: #dfe3e8; overflow: hidden; }
+.csplit > span { display: block; height: 100%; background: #e5484d; }
+.clist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.clist li { display: grid; grid-template-columns: 9em minmax(0, 1fr) 6.5em; gap: 8px; align-items: center; font-size: 14px; }
+.clist.wide li { grid-template-columns: 11em minmax(0, 1fr) 4em; }
+.cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; margin: 10px 0; }
+.cmetrics td { min-width: 90px; }
+.ccols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; height: 150px; align-items: end; }
+.ccol { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 2px; }
+.ccol-bar { width: 70%; background: var(--brand); border-radius: 4px 4px 0 0; min-height: 2px; }
+.ccol .small { font-size: 11px; }
+.up { color: #e5484d; }
+.down { color: var(--brand-strong); }
+table.data.compact { min-width: 0; }
+table.data.compact th, table.data.compact td { padding: 8px 10px; }
+.ccol .muted.small { font-size: 10px; letter-spacing: -0.3px; }

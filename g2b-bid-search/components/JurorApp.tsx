@@ -4,16 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { JurorCount, JurorDetail } from "@/lib/competition-types";
 import { errorText, getJson } from "./format";
-import { Disclaimer, JuryShell, day, jurorHref, phaseText } from "./juryParts";
-
-/** 소속 이름으로 직군을 어림한다(꼬리표용) */
-function roleOf(org: string | null) {
-  if (!org) return null;
-  if (/대학|학과|학부|교수/.test(org)) return "교수";
-  if (/건축사|사무소|건축|아키텍|ARCH|architect/i.test(org)) return "건축가";
-  if (/시청|도청|구청|군청|교육청|청$|공사|공단|시$|도$|군$|구$|부$|처$|원$/.test(org)) return "공공기관";
-  return "기타";
-}
+import { Disclaimer, JuryShell, day, jurorHref, phaseText, roleOf } from "./juryParts";
 
 /** 막대 목록(지역·주용도 분포) */
 function Bars({ items, total, max = 8 }: { items: JurorCount[]; total: number; max?: number }) {
@@ -264,8 +255,11 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
                 {d.rows.map((r) => (
                   <tr key={r.id} className="main">
                     <td className="name">
-                      <a href={r.url} target="_blank" rel="noreferrer">
+                      <Link href={`/competitions/${r.id}`} title="공모 상세 페이지">
                         {r.title}
+                      </Link>{" "}
+                      <a href={r.url} target="_blank" rel="noreferrer" className="small muted" title="원문 공고">
+                        원문
                       </a>
                     </td>
                     <td className="nowrap">{r.reserve ? <span className="tag warn">예비</span> : "위촉"}</td>

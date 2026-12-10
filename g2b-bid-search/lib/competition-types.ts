@@ -277,3 +277,48 @@ export interface ArchitectDetail {
     jurors: { judge_no: string; name: string; reserve: boolean; appoint: number; reserves: number }[];
   })[];
 }
+
+/* ---------------- 설계공모 상세 페이지(스코어러 공모 상세처럼): 심사위원 분석 · 공모 분석 ---------------- */
+
+/** 이 공모 심사위원 한 명의 지표(이 DB의 공모 기준) */
+export interface InsightJuror {
+  judge_no: string;
+  appoint: number; // 위촉(예비 제외)
+  reserve: number;
+  total: number; // 위촉+예비
+  same_sido: number; // 이 공모와 같은 시도 공모에 위촉된 횟수
+  same_usage: number; // 이 공모와 같은 주용도 공모에 위촉된 횟수
+  sido_count: number; // 위촉된 공모의 시도 수(지역 다양성)
+  main_sido: string | null; // 가장 많이 위촉된 시도(주 활동 지역)
+  top_usage_n: number; // 가장 많은 주용도 위촉 횟수(분야 집중도)
+  avg_scale: number | null;
+  avg_fee: number | null;
+  avg_cost: number | null;
+}
+
+export interface InsightGroup {
+  key: "all" | "method" | "usage";
+  label: string;
+  n: number;
+  scale: number | null; // 중앙값
+  fee: number | null;
+  cost: number | null;
+  fee_m2: number | null; // ㎡당 설계비
+  cost_m2: number | null;
+  prep: number | null; // 공고일→제출 마감 평균 일수
+}
+
+export type InsightRecent = Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "status" | "phase" | "usage" | "sido">;
+
+export interface CompetitionInsight {
+  files: { name: string; url: string }[];
+  org: { count: number; recent: InsightRecent[] }; // 같은 발주처 공모
+  jurors: InsightJuror[];
+  jurorAvg: { appoint: number | null; sido_count: number | null }; // 이 DB 전체 심사위원 평균(비교용)
+  winners: { rank_sn: number; firms: { name: string; key: string }[] }[]; // 당선·입상 업체를 사무소별로 나눈 것(건축가 상세 연결용)
+  prepDays: number | null; // 이 공모 준비 기간(공고일→제출 마감)
+  groups: InsightGroup[]; // 전체 / 같은 공모방식 / 같은 주용도 (최근 3년)
+  quarters: { q: string; usage: number; sido: number }[]; // 최근 8분기 발주 건수(같은 주용도, 같은 시도)
+  recentUsage: InsightRecent[];
+  recentSido: InsightRecent[];
+}

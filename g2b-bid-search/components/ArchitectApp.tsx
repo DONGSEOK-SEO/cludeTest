@@ -287,8 +287,11 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                 {d.rows.map((r) => (
                   <tr key={r.id} className="main">
                     <td className="name">
-                      <a href={r.url} target="_blank" rel="noreferrer">
+                      <Link href={`/competitions/${r.id}`} title="공모 상세 페이지">
                         {r.title}
+                      </Link>{" "}
+                      <a href={r.url} target="_blank" rel="noreferrer" className="small muted" title="원문 공고">
+                        원문
                       </a>
                     </td>
                     <td className="nowrap">
