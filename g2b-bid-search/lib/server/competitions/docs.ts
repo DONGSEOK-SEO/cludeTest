@@ -271,7 +271,8 @@ const REGION = new Set("서울 부산 대구 인천 광주 대전 울산 세종 
 /** 이름이 아닌 낱말 꼴: 직위, 학교 줄임(○○대), 표 머리·평가 낱말 */
 const NOT_NAME_RE = /(?:실장|과장|팀장|국장|부장|원장|처장|교수|사항|기준|항목|분야|위반|심사|검토|상한|비중|배점|감점|대)$|및/;
 
-const FIELD_RE = /^(?:건축|구조|조경|도시|설비|전기|토목|소방|기계|실내|인테리어|환경|교통|건축계획|건축설계|건축구조|건축시공|도시계획|도시설계|조경설계|전문분야|분야)$/;
+// 분야 이름(둘을 붙여 쓴 "환경설비", "건축계획"도)
+const FIELD_RE = /^(?:건축|구조|조경|도시|설비|전기|토목|소방|기계|실내|인테리어|환경|교통|계획|설계|시공|통신|에너지|전문분야|분야){1,3}$/;
 
 /** 이름 칸인가. 표 머리에 "성명"이 보였으면 드문 성씨도 받는다(strict=false) */
 function nameOf(cell: string, strict = true): string | null {
@@ -284,7 +285,8 @@ function nameOf(cell: string, strict = true): string | null {
 }
 export const orgOf = (cell: string | undefined) => {
   const c = (cell ?? "").trim();
-  return c && c.length <= 60 && !FIELD_RE.test(c) && !nameOf(c, false) && ORG_RE.test(c) ? c : null;
+  // "위원", "심사위원장" 같은 역할 칸은 소속이 아니다
+  return c && c.length <= 60 && !FIELD_RE.test(c) && !/^(?:예비)?(?:심사)?위원(?:장)?$/.test(c.replace(/\s+/g, "")) && !nameOf(c, false) && ORG_RE.test(c) ? c : null;
 };
 
 /** 한 구간(심사위원 낱말 뒤 최대 70줄)에서 이름을 모은다 */
