@@ -6,7 +6,7 @@ export async function ensureSchema() {
   await q(`
     CREATE TABLE IF NOT EXISTS competitions (
       id             BIGSERIAL PRIMARY KEY,
-      source         TEXT NOT NULL,          -- hub(건축HUB 설계공모) / eais(세움터 공공건축 설계공모) / seoul(프로젝트 서울) / g2b(나라장터 공고)
+      source         TEXT NOT NULL,          -- hub(건축HUB 설계공모) / eais(세움터 공공건축 설계공모) / seoul(프로젝트 서울) / plus(스코어러 플러스) / g2b(나라장터 공고)
       pbp_no         TEXT NOT NULL,          -- 건축HUB 공고번호(D…), 세움터 공고 일련번호, 나라장터 공고번호(R…)
       cycl           TEXT NOT NULL DEFAULT '1', -- 건축HUB 차수 / 나라장터 공고차수
       title          TEXT NOT NULL,
