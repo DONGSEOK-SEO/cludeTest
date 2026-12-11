@@ -855,6 +855,87 @@ export async function fillArchAct() {
 }
 
 /**
+ * 나라장터 설계공모 당선작: 조달청 낙찰정보 API(용역 낙찰 목록, 개찰일 기준 7일 구간)에서 공고번호가 같은 낙찰업체를 찾는다.
+ * 설계공모는 당선된 업체가 낙찰자로 올라온다(낙찰금액은 비어 있음). 건축HUB·세움터와 겹친 공모는 그쪽에 당선작이 없을 때만 넣는다.
+ * 공고명 키워드("설계"·"공모")로 줄여 받는다(collectG2bApi와 같은 키워드). DATA_GO_KR_KEY 필요.
+ */
+async function collectG2bWinners(days: number, deadline = Infinity) {
+  if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
+  const rows = await q<{ pbp_no: string; target: string }>(
+    `SELECT c.pbp_no, coalesce(c.dup_of, c.id)::text AS target FROM competitions c
+      WHERE c.source = 'g2b'
+        AND NOT EXISTS (SELECT 1 FROM competition_winners w WHERE w.competition_id = coalesce(c.dup_of, c.id))`,
+  );
+  if (!rows.length) return { found: 0, calls: 0 };
+  const targetOf = new Map(rows.map((r) => [r.pbp_no, r.target]));
+  const won = new Map<string, { company: string; at: string }>();
+  let calls = 0;
+  let stopped = false;
+  const today = todayKst();
+  for (const w of splitWindows(addDays(today, -days), today).reverse()) {
+    if (Date.now() > deadline) {
+      stopped = true;
+      break;
+    }
+    for (const kw of ["설계", "공모"]) {
+      calls++;
+      const raw = await callAll("award", "getScsbidListSttusServcPPSSrch", {
+        inqryDiv: "2",
+        inqryBgnDt: `${w.from}0000`,
+        inqryEndDt: `${w.to}2359`,
+        bidNtceNm: kw,
+      });
+      for (const r of raw) {
+        const target = targetOf.get(str(r.bidNtceNo));
+        const company = str(r.bidwinnrNm);
+        if (!target || !company) continue;
+        const at = normDateTime(r.fnlSucsfDate) || normDateTime(r.rlOpengDt);
+        const cur = won.get(target);
+        if (!cur || at > cur.at) won.set(target, { company, at }); // 재공고·재입찰이면 나중 결과
+      }
+    }
+  }
+  if (won.size) {
+    const ids = [...won.keys()];
+    await q(
+      `INSERT INTO competition_winners (competition_id, rank_sn, award, company, is_winner)
+       SELECT t.c, 1, '당선작', t.company, true FROM unnest($1::bigint[], $2::text[]) AS t(c, company)
+       WHERE NOT EXISTS (SELECT 1 FROM competition_winners w WHERE w.competition_id = t.c)`,
+      [ids, ids.map((id) => won.get(id)!.company)],
+    );
+  }
+  return { waiting: rows.length, found: won.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
+}
+
+/**
+ * 세움터·나라장터 심사위원(이름으로 만든 번호 e…) 중 소속을 아는 사람을 건축HUB 심사위원과 소속으로 맞춘다.
+ * 건축HUB에 같은 이름이 여럿이라 이름만으로는 못 고르던 사람도, 소속이 같은 사람이 딱 한 명이면 그 번호로 합친다(동명이인 구분).
+ * 소속 비교: 띄어쓰기·(주)·㈜·주식회사·(유)·유한회사를 뺀 글자가 같거나 한쪽이 다른 쪽을 포함(4글자 이상). '건축사'처럼 흔한 말은 비교하지 않는다.
+ */
+export async function resolveJurorsByOrg() {
+  const norm = (col: string) =>
+    `regexp_replace(lower(${col}), '\\s|\\(주\\)|㈜|주식회사|\\(유\\)|유한회사|\\(사\\)|사단법인', '', 'g')`;
+  const rows = await q(
+    `WITH hub AS (
+       SELECT DISTINCT name, judge_no, ${norm("org")} AS o FROM competition_jurors
+        WHERE judge_no !~ '^e[0-9a-f]{31}$' AND org IS NOT NULL AND length(${norm("org")}) >= 4),
+     cand AS (
+       SELECT j.competition_id, j.judge_no AS old_no, min(h.judge_no) AS new_no, count(DISTINCT h.judge_no) AS n
+         FROM competition_jurors j JOIN hub h ON h.name = j.name
+        WHERE j.judge_no ~ '^e[0-9a-f]{31}$' AND j.org IS NOT NULL AND length(${norm("j.org")}) >= 4
+          AND ${norm("j.org")} NOT IN ('건축사', '건축사사무소', '교수', '공무원')
+          AND (h.o = ${norm("j.org")} OR strpos(h.o, ${norm("j.org")}) > 0 OR strpos(${norm("j.org")}, h.o) > 0)
+        GROUP BY j.competition_id, j.judge_no)
+     UPDATE competition_jurors j SET judge_no = c.new_no
+       FROM cand c
+      WHERE c.n = 1 AND j.competition_id = c.competition_id AND j.judge_no = c.old_no
+        AND NOT EXISTS (SELECT 1 FROM competition_jurors x WHERE x.competition_id = c.competition_id AND x.judge_no = c.new_no)
+      RETURNING 1`,
+  );
+  return { matched: rows.length };
+}
+
+/**
  * 수집 한 번.
  * - budgetMs: 이 시간이 지나면 남은 상세 수집은 다음 실행으로 넘긴다(Vercel 함수 제한 300초)
  * - refreshHours: 진행중 공모의 상세를 다시 받는 간격(일정·심사위원이 바뀔 수 있음)
@@ -870,6 +951,7 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   retryG2bNoJurors = false, // 명단 못 찾은 나라장터 공모만 첨부를 다시 읽기(pdf 읽기 추가 뒤 2026-12-10)
+  g2bWinnerDays = 21, // 나라장터 당선작(낙찰정보 API)을 찾을 기간(개찰일 기준, 일). 0이면 건너뜀
   rereadG2bIds = [] as number[], // 이 나라장터 공모들만 명단을 지우고 첨부를 다시 읽기(읽기 규칙을 고친 뒤 잘못 읽힌 공모)
   skipSeoul = false,
   purgePlus = false, // 스코어러 플러스에서 모았던 공모를 지운다(대표 지시 2026-12-10: 약관 위험으로 수집 중단·삭제)
@@ -1014,6 +1096,12 @@ export async function runCollect({
     g2b.api = { error: (e as Error).message };
   }
   try {
+    g2b.winners = g2bWinnerDays > 0 ? await collectG2bWinners(g2bWinnerDays, started + budgetMs - 15_000) : { skipped: "요청" };
+  } catch (e) {
+    ok = false;
+    g2b.winners = { error: (e as Error).message };
+  }
+  try {
     summary.archAct = await fillArchAct();
   } catch (e) {
     ok = false;
@@ -1057,6 +1145,11 @@ export async function runCollect({
     g2b.docs = { error: (e as Error).message };
   }
   summary.g2b = g2b;
+  try {
+    summary.jurorsByOrg = await resolveJurorsByOrg();
+  } catch (e) {
+    summary.jurorsByOrg = { error: (e as Error).message };
+  }
   // 건축가 상세의 대표 건축사·주소(대한건축사협회). 수집 뒤 남는 시간(최대 30초)에 입상 많은 사무소부터
   try {
     summary.architects = architectsMs > 0 ? await fillArchitectOffices(Math.max(0, Math.min(architectsMs, started + budgetMs + 30_000 - Date.now()))) : { skipped: "요청" };
