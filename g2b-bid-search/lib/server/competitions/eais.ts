@@ -107,6 +107,16 @@ const num = (v: unknown) => {
   return t && Number.isFinite(n) && n > 0 ? n : null;
 };
 
+/**
+ * 세움터 금액은 발주처가 원·천원·백만원 단위를 섞어 적는다(예: 설계비 10.2억 원이 1022, 17.3억 원이 1730539).
+ * 설계공모 대상은 설계비가 수천만 원 이상이므로, 그보다 작으면 천원 → 만원 → 백만원 순으로 처음 그 금액을 넘는 단위로 본다.
+ */
+export function fixWon(v: number | null, min: number): number | null {
+  if (v == null) return null;
+  for (const m of [1, 1e3, 1e4, 1e6]) if (v * m >= min) return v * m;
+  return v;
+}
+
 /** 20261208170000 / 2026.12.08 / 20261208 → "2026-12-08 17:00" 또는 "2026-12-08" */
 export function eaisDate(v: unknown, withTime = true): string | null {
   const d = s(v).replace(/\D/g, "");
@@ -147,8 +157,8 @@ export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem
     dept: s(r.pssrpChargeDeptNm) || null,
     location,
     sido: s(r.naSidoNm) || null,
-    totalCost: num(r.pssrpPrrngAmt),
-    designFee: num(r.pssrpDsgnAmt),
+    totalCost: fixWon(num(r.pssrpPrrngAmt), 1e8), // 총사업비 1억 원 미만은 단위 오기로 본다
+    designFee: fixWon(num(r.pssrpDsgnAmt), 2e7), // 설계비 2천만 원 미만은 단위 오기로 본다
     noticeAt: eaisDate(r.pssrpPblancDt),
     regEnd: eaisDate(r.regClosDt),
     submitEnd: eaisDate(r.pssrpSubmtClosDate) ?? eaisDate(r.pssrpSubmtClosDay),
