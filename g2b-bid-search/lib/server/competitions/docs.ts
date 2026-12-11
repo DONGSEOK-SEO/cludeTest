@@ -289,6 +289,12 @@ export const orgOf = (cell: string | undefined) => {
   return c && c.length <= 60 && !FIELD_RE.test(c) && !/^(?:예비)?(?:심사)?위원(?:장)?$/.test(c.replace(/\s+/g, "")) && !nameOf(c, false) && ORG_RE.test(c) ? c : null;
 };
 
+/** 이름을 이미 아는 명단(세움터)에서만 쓰는 너그러운 소속: 학교 줄임("경희대"·"경남과기대")과 공기업 약칭("LH")도 소속으로 본다 */
+const orgLoose = (cell: string | undefined) => {
+  const c = (cell ?? "").trim();
+  return orgOf(c) ?? (/^[가-힣]{1,8}대$|^(?:LH|SH|GH|iH)$/i.test(c) ? c : null);
+};
+
 /** 한 구간(심사위원 낱말 뒤 최대 70줄)에서 이름을 모은다 */
 function scan(lines: string[], from: number): DocJuror[] {
   const out: DocJuror[] = [];
@@ -390,7 +396,7 @@ export function orgsForNames(text: string, names: string[]): DocJuror[] {
       const cells = lines[i].split("|").map((c) => c.trim());
       const k = cells.findIndex((c) => c.replace(/\s/g, "") === name);
       if (k < 0) continue;
-      const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? (cells.length === 1 ? (orgOf(lines[i + 1]) ?? null) : null);
+      const org = cells.map((c, j) => (j === k ? null : orgLoose(c))).find(Boolean) ?? (cells.length === 1 ? (orgLoose(lines[i + 1]) ?? null) : null);
       if (org) return { name, org, reserve: cells.some((c) => /예비/.test(c)) };
     }
     return { name, org: null, reserve: false };
