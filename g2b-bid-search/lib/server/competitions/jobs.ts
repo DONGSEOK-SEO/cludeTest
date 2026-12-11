@@ -580,8 +580,10 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
               ORDER BY g.cycl DESC LIMIT 1) AS g2b_files
        FROM competitions c JOIN competition_jurors j ON j.competition_id = c.id
       WHERE c.source = 'eais' AND c.dup_of IS NULL AND c.files IS NOT NULL
-        AND (c.docs_at IS NULL OR (c.status = 'ongoing' AND c.docs_at < now() - interval '3 days'
-             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.doc_jurors, '[]')) e WHERE e->>'org' IS NOT NULL)))
+        AND (c.docs_at IS NULL OR (
+             NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.doc_jurors, '[]')) e WHERE e->>'org' IS NOT NULL)
+             -- 진행중은 3일마다, 소속 읽기 규칙을 넓히기(학교 줄임·LH, 2026-12-11) 전에 읽고 못 찾은 공모는 한 번 더
+             AND ((c.status = 'ongoing' AND c.docs_at < now() - interval '3 days') OR c.docs_at < timestamptz '2026-12-11 12:00+09')))
       GROUP BY c.id
       ORDER BY c.notice_date DESC NULLS LAST, c.id DESC LIMIT $1`,
     [limit],
