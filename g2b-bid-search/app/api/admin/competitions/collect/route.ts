@@ -7,6 +7,7 @@
 // 세움터 심사위원 소속(첨부 pdf)만 몰아서 채울 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "skipSeoul": true, "eaisDocsSec": 220}
 // 명단 읽는 규칙을 고친 뒤 처음부터 다시 읽을 때: 위에 "rereadG2bJurors": true 추가(첫 호출에만)
 // 명단을 못 찾은 나라장터 공모만 다시 읽을 때: "retryG2bNoJurors": true (첫 호출에만)
+// 나라장터 당선작(조달청 낙찰정보)을 지난 기간까지 찾을 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "skipSeoul": true, "g2bWinnerDays": 200}
 // 잘못 읽힌 나라장터 공모 몇 건만 명단을 지우고 다시 읽을 때: "rereadG2bIds": [613, 7073]
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";
@@ -16,12 +17,13 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   if (!checkSecret(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; purgePlus?: boolean; eaisDocsSec?: number };
+  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; purgePlus?: boolean; eaisDocsSec?: number; g2bWinnerDays?: number };
   const g2bDays = Number.isFinite(b.g2bDays) ? Math.min(365, Math.max(7, Number(b.g2bDays))) : 90;
   const g2bApiDays = Number.isFinite(b.g2bApiDays) ? (Number(b.g2bApiDays) <= 0 ? 0 : Math.min(365, Math.max(7, Number(b.g2bApiDays)))) : 14;
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
     rereadG2bJurors: b.rereadG2bJurors === true, retryG2bNoJurors: b.retryG2bNoJurors === true,
     rereadG2bIds: Array.isArray(b.rereadG2bIds) ? b.rereadG2bIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) : [], skipSeoul: b.skipSeoul === true, purgePlus: b.purgePlus === true,
+    g2bWinnerDays: Number.isFinite(b.g2bWinnerDays) ? Math.min(365, Math.max(0, Math.floor(Number(b.g2bWinnerDays)))) : 21,
     eaisDocsMs: Number.isFinite(b.eaisDocsSec) ? Math.min(230, Math.max(0, Number(b.eaisDocsSec))) * 1000 : 50_000,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 207 });
