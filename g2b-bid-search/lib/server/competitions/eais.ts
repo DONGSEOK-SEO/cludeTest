@@ -90,6 +90,8 @@ export interface EaisItem {
   noticeAt: string | null; // YYYY-MM-DD HH:MI
   regEnd: string | null;
   submitEnd: string | null;
+  /** 참가등록 시작·방식, 작품 접수 방식, 참가자격('공고문 참조' 같은 값은 뺌) */
+  extra: { regStart?: string; regWay?: string; submitWay?: string; qualify?: string };
   reviewDate: string | null; // YYYY-MM-DD
   announceDate: string | null;
   intl: boolean;
@@ -115,6 +117,20 @@ export function fixWon(v: number | null, min: number): number | null {
   if (v == null) return null;
   for (const m of [1, 1e3, 1e4, 1e6]) if (v * m >= min) return v * m;
   return v;
+}
+
+const REFER = /^(?:공고|공모|설계공모)?\s*(?:서|문|지침서|요강)?\s*(?:참조|참고|따름)|^-$/;
+function eaisExtra(r: Record<string, unknown>): EaisItem["extra"] {
+  const out: EaisItem["extra"] = {};
+  const put = (k: keyof EaisItem["extra"], v: string | null) => {
+    const t = (v ?? "").trim();
+    if (t && t !== "null" && t.length <= 80 && !REFER.test(t)) out[k] = t;
+  };
+  put("regStart", eaisDate(r.regStrtDt));
+  put("regWay", s(r.regMthNm));
+  put("submitWay", s(r.pssrpSubmtMthNm));
+  put("qualify", s(r.appQlfyNm));
+  return out;
 }
 
 /** 20261208170000 / 2026.12.08 / 20261208 → "2026-12-08 17:00" 또는 "2026-12-08" */
@@ -161,6 +177,7 @@ export function toEaisItem(r: Record<string, unknown>, stat: EaisStat): EaisItem
     designFee: fixWon(num(r.pssrpDsgnAmt), 2e7), // 설계비 2천만 원 미만은 단위 오기로 본다
     noticeAt: eaisDate(r.pssrpPblancDt),
     regEnd: eaisDate(r.regClosDt),
+    extra: eaisExtra(r),
     submitEnd: eaisDate(r.pssrpSubmtClosDate) ?? eaisDate(r.pssrpSubmtClosDay),
     reviewDate: eaisDate(r.pssrpJdgmnStrtDate, false),
     announceDate: eaisDate(r.winPrdctPresnatnDate) ?? eaisDate(r.winPrdctPresnatnDt), // 실제 값은 …Date 에 옴
