@@ -203,7 +203,11 @@ export interface JurorDetail {
   coJurorTotal: number;
   winners: { company: string; n: number }[]; // 위촉된 공모의 당선(1등) 업체
   prizes: { company: string; n: number }[]; // 위촉된 공모의 입상(2등 이하) 업체(건축HUB 공모만 있음)
-  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "winner_company" | "url" | "source"> & {
+  /** 위촉된 공모의 당선·입상 사무소(사무소별 한 줄). same: 사무소 소재지가 공모 지역과 같은 횟수, sido: 대한건축사협회 주소의 시도 */
+  firms: { key: string; name: string; sido: string | null; win: number; prize: number; winSame: number; prizeSame: number }[];
+  /** 규모 비교용: 전체 공모의 중앙값(연면적 ㎡, ㎡당 공사비·설계비 원) */
+  scaleRef: { area: number | null; costPerM2: number | null; feePerM2: number | null };
+  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "winner_company" | "url" | "source" | "scale_m2" | "construct_cost" | "design_fee"> & {
     reserve: boolean;
     jurors: { judge_no: string; name: string; reserve: boolean }[];
   })[];

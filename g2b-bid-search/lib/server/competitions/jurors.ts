@@ -6,6 +6,21 @@ import type { CompetitionItem, JurorCount, JurorDetail, JurorListResult, JurorLi
 import { q } from "../db";
 import { archActFromText } from "./archAct";
 import { PHASE_SQL, withUrl } from "./query";
+import { FIRMS, ensureOffices } from "./architects";
+
+/** 시도 이름을 짧은 꼴로("충청남도"→"충남", "제주특별자치도"→"제주"). 통합시("전남광주…")는 두 지역 모두와 같다고 본다 */
+const SIDO_SHORT: [RegExp, string][] = [
+  [/^충청북|^충북/, "충북"], [/^충청남|^충남/, "충남"], [/^전라북|^전북/, "전북"], [/^전남광주/, "전남광주"], [/^전라남|^전남/, "전남"],
+  [/^경상북|^경북/, "경북"], [/^경상남|^경남/, "경남"],
+];
+export function sidoShort(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim().split(/\s+/)[0] ?? "";
+  if (!t) return null;
+  for (const [re, k] of SIDO_SHORT) if (re.test(t)) return k;
+  return t.slice(0, 2);
+}
+const sameSido = (a: string | null, b: string | null) =>
+  !!a && !!b && (a === b || (a === "전남광주" && (b === "전남" || b === "광주")) || (b === "전남광주" && (a === "전남" || a === "광주")));
 
 const PAGE_SIZE = 50;
 const TODAY = `(now() AT TIME ZONE 'Asia/Seoul')::date`;
@@ -90,10 +105,12 @@ const counts = (vals: (string | null)[]): JurorCount[] => {
 
 export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> {
   if (!JUDGE_NO.test(judgeNo)) return null;
-  const [rows, co, wins] = await Promise.all([
+  await ensureOffices().catch(() => null);
+  const [rows, co, wins, firmRows, ref] = await Promise.all([
     q<DetailRow>(
       `SELECT c.id::text AS id, c.source, c.pbp_no, c.cycl, c.title, c.org_name, c.notice_at, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
               c.status, ${PHASE_SQL} AS phase, c.has_result, c.link_url, c.sido, c.method, c.arch_act, c.usage,
+              c.scale_m2, c.construct_cost, c.design_fee,
               (SELECT w.company FROM competition_winners w WHERE w.competition_id = c.id ORDER BY w.is_winner DESC, w.rank_sn LIMIT 1) AS winner_company,
               j.reserve, j.name AS j_name, j.org AS j_org, j.position AS j_position, j.fields AS j_fields,
               (SELECT coalesce(json_agg(json_build_object('judge_no', x.judge_no, 'name', x.name, 'reserve', x.reserve) ORDER BY x.reserve, x.ord), '[]')
@@ -126,7 +143,43 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
         GROUP BY btrim(w.company)`,
       [judgeNo],
     ),
+    // 사무소별(공동 응모는 나눔) 당선·입상과 그 공모 지역, 협회 주소
+    q<{ akey: string; name: string; address: string | null; is_winner: boolean; sido: string | null }>(
+      `WITH f AS (${FIRMS})
+       SELECT DISTINCT ON (f.akey, f.cid) f.akey, f.name, o.address, f.is_winner, c.sido
+         FROM f JOIN competitions c ON c.id = f.cid
+         JOIN competition_jurors me ON me.competition_id = f.cid AND me.judge_no = $1
+         LEFT JOIN architect_offices o ON o.akey = f.akey AND o.status = 'ok'
+        ORDER BY f.akey, f.cid, f.is_winner DESC`,
+      [judgeNo],
+    ).catch(() => []),
+    q<{ area: string | null; cpm: string | null; fpm: string | null }>(
+      `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY scale_m2) AS area,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY construct_cost / scale_m2) FILTER (WHERE construct_cost > 0) AS cpm,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY design_fee / scale_m2) FILTER (WHERE design_fee > 0) AS fpm
+         FROM competitions WHERE dup_of IS NULL AND scale_m2 >= 30`,
+    ),
   ]);
+  // 사무소별로 모은다: 이름은 가장 자주 쓴 표기
+  const firmMap = new Map<string, { key: string; names: Map<string, number>; sido: string | null; win: number; prize: number; winSame: number; prizeSame: number }>();
+  for (const f of firmRows) {
+    const e = firmMap.get(f.akey) ?? { key: f.akey, names: new Map(), sido: null, win: 0, prize: 0, winSame: 0, prizeSame: 0 };
+    e.names.set(f.name, (e.names.get(f.name) ?? 0) + 1);
+    e.sido ??= sidoShort(f.address);
+    const same = sameSido(sidoShort(f.address), sidoShort(f.sido));
+    if (f.is_winner) {
+      e.win++;
+      if (same) e.winSame++;
+    } else {
+      e.prize++;
+      if (same) e.prizeSame++;
+    }
+    firmMap.set(f.akey, e);
+  }
+  const firms = [...firmMap.values()]
+    .map(({ names, ...e }) => ({ ...e, name: [...names.entries()].sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => b.win + b.prize - (a.win + a.prize) || b.win - a.win || a.name.localeCompare(b.name));
+  const num = (v: string | null | undefined) => (v == null ? null : Number(v));
   if (!rows.length) return null;
   const top = rows[0];
   const orgs = [...new Set(rows.map((r) => r.j_org).filter((x): x is string => Boolean(x)))];
@@ -151,6 +204,8 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
     coJurorTotal: co.length,
     winners: wins.filter((w) => w.win > 0).map((w) => ({ company: w.company, n: w.win })).sort(byN),
     prizes: wins.filter((w) => w.prize > 0).map((w) => ({ company: w.company, n: w.prize })).sort(byN),
+    firms,
+    scaleRef: { area: num(ref[0]?.area), costPerM2: num(ref[0]?.cpm), feePerM2: num(ref[0]?.fpm) },
     rows: rows.map((r) => {
       const it = withUrl(r);
       return {
@@ -167,6 +222,9 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
         arch_act: it.arch_act,
         usage: it.usage,
         winner_company: it.winner_company,
+        scale_m2: r.scale_m2,
+        construct_cost: r.construct_cost,
+        design_fee: r.design_fee,
         url: it.url,
         reserve: r.reserve,
         jurors: r.jurors,

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import type { JurorCount, JurorDetail } from "@/lib/competition-types";
 import { errorText, getJson } from "./format";
 import { Disclaimer, JuryShell, day, jurorHref, phaseText, roleOf } from "./juryParts";
+import { CoJurorGraph, FirmPanel, ScaleChart } from "./juryCharts";
 
 /** 막대 목록(지역·주용도 분포) */
 function Bars({ items, total, max = 8 }: { items: JurorCount[]; total: number; max?: number }) {
@@ -26,21 +27,6 @@ function Bars({ items, total, max = 8 }: { items: JurorCount[]; total: number; m
         </li>
       ))}
       {items.length > max && <li className="small muted">외 {items.length - max}개</li>}
-    </ul>
-  );
-}
-
-function CompanyList({ items, empty }: { items: { company: string; n: number }[]; empty: string }) {
-  if (!items.length) return <div className="small muted">{empty}</div>;
-  return (
-    <ul className="files small" style={{ columns: 2, margin: 0 }}>
-      {items.slice(0, 60).map((w) => (
-        <li key={w.company}>
-          {w.company}
-          {w.n > 1 && <b> · {w.n}회</b>}
-        </li>
-      ))}
-      {items.length > 60 && <li className="muted">외 {items.length - 60}곳</li>}
     </ul>
   );
 }
@@ -164,19 +150,22 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
             이 위원이 위촉된 공모의 결과를 모은 통계입니다. 참석 여부, 표결·채점 같은 심사의 구체적 맥락은 반영하지 않으니, 정확한 심사 내용은 공개된 평가 자료를
             확인하세요.
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16 }}>
-            <div>
-              <b className="small">당선 건축가 (총 {d.winners.length}곳)</b>
-              <CompanyList items={d.winners} empty="당선 업체 정보가 없습니다(결과 미공개 또는 수집 전)." />
-            </div>
-            <div>
-              <b className="small">입상 건축가 (총 {d.prizes.length}곳)</b>
-              <CompanyList items={d.prizes} empty="입상(2등 이하) 업체 정보가 없습니다. 입상 업체는 건축HUB 공모만 공개됩니다." />
-            </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", gap: 16 }}>
+            <FirmPanel title="당선 건축가" firms={d.firms} kind="win" empty="당선 업체 정보가 없습니다(결과 미공개 또는 수집 전)." />
+            <FirmPanel title="입상 건축가" firms={d.firms} kind="prize" empty="입상(2등 이하) 업체 정보가 없습니다. 입상 업체는 건축HUB 공모만 공개됩니다." />
+          </div>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            소재지는 대한건축사협회에 등록된 사무소 주소의 시·도입니다. 파란색은 사무소 소재지가 그 공모의 지역과 같은 경우입니다.
+          </div>
+          <div style={{ marginTop: 14 }}>
+            <h4 style={{ margin: "0 0 4px" }}>
+              공동 위촉 심사위원 관계도 <span className="small muted">(총 {d.coJurorTotal}명)</span>
+            </h4>
+            <CoJurorGraph name={j.name} co={d.coJurors} />
           </div>
           <div style={{ marginTop: 14 }}>
             <details className="fold sub">
-            <summary><b className="small">공동 위촉 심사위원 (총 {d.coJurorTotal}명)</b></summary>
+            <summary><b className="small">공동 위촉 심사위원 표 (총 {d.coJurorTotal}명)</b></summary>
             <div className="table-wrap" style={{ marginTop: 4 }}>
               <table className="data">
                 <thead>
@@ -211,6 +200,10 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
 
         <section className="panel" id="analysis">
           <h3 style={{ margin: "0 0 8px" }}>위촉된 공모 분석</h3>
+          <div style={{ marginBottom: 16 }}>
+            <b className="small">공모 규모: 연면적 × ㎡당 공사비</b>
+            <ScaleChart rows={d.rows} scaleRef={d.scaleRef} />
+          </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
             <div>
               <b className="small">지역</b>
@@ -248,6 +241,8 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
                   <th>공모방식</th>
                   <th>사업범위</th>
                   <th>카테고리</th>
+                  <th className="num">연면적(㎡)</th>
+                  <th className="num">㎡당 공사비</th>
                   <th>함께 위촉된 위원</th>
                 </tr>
               </thead>
@@ -272,6 +267,10 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
                     <td className="nowrap">{r.method}</td>
                     <td className="nowrap">{r.arch_act ?? "-"}</td>
                     <td className="nowrap">{r.usage}</td>
+                    <td className="num">{r.scale_m2 ? Number(r.scale_m2).toLocaleString("ko-KR", { maximumFractionDigits: 0 }) : ""}</td>
+                    <td className="num nowrap">
+                      {r.scale_m2 && Number(r.construct_cost) > 0 ? `${Math.round(Number(r.construct_cost) / Number(r.scale_m2) / 10_000).toLocaleString("ko-KR")}만원` : ""}
+                    </td>
                     <td className="small">
                       {r.jurors
                         .filter((x) => x.judge_no !== j.judge_no)
