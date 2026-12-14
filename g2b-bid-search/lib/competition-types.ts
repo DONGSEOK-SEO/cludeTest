@@ -276,7 +276,8 @@ export interface ArchitectDetail {
   linkedJurors: { judge_no: string; name: string; appoint: number; reserve: number }[]; // 소속이 이 사무소인 심사위원
   jurorLinks: { judge_no: string; name: string; org: string | null; n: number; win: number }[]; // 이 사무소가 입상한 공모를 자주 심사한 위원
   coFirms: { key: string; name: string; n: number }[]; // 같은 공모에서 함께 입상한 사무소
-  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "scale_m2" | "design_fee" | "url" | "source"> & {
+  scaleRef: { area: number | null; costPerM2: number | null; feePerM2: number | null }; // 전체 공모 중앙값
+  rows: (Pick<CompetitionItem, "id" | "title" | "org_name" | "notice_at" | "review_date" | "status" | "phase" | "sido" | "method" | "arch_act" | "usage" | "scale_m2" | "construct_cost" | "design_fee" | "url" | "source"> & {
     award: string | null;
     is_winner: boolean;
     prizes: { rank_sn: number; award: string | null; company: string | null; key: string | null }[];

@@ -1,15 +1,16 @@
 "use client";
 // 건축 설계공모 > 건축가 상세(스코어러 건축가 상세처럼): 개요(대표 건축사·주소, 핵심 지표) · 관계 분석(자주 심사한 위원, 함께 입상한 사무소)
-// · 입상 공모 분석 · 입상한 공모전(입상작 전체, 심사위원과 위촉 횟수, 연면적·설계비).
+// · 입상 공모 분석(연면적·㎡당 공사비 그래프) · 입상한 공모전(입상작 전체, 심사위원과 위촉 횟수, 연면적·설계비).
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { ArchitectDetail, JurorCount } from "@/lib/competition-types";
 import { errorText, getJson, shortWon } from "./format";
 import { ArchitectDisclaimer, JuryShell, architectHref, day, jurorHref, phaseText } from "./juryParts";
+import { RelationGraph, ScaleChart } from "./juryCharts";
 
 function Bars({ items, total, max = 8 }: { items: JurorCount[]; total: number; max?: number }) {
   if (!items.length) return <div className="small muted">자료 없음</div>;
-  const top = items[0].n;
+  const top = Math.max(1, ...items.slice(0, max).map((it) => it.n));
   return (
     <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4 }}>
       {items.slice(0, max).map((it) => (
@@ -39,6 +40,13 @@ const TABS = [
 
 const m2 = (v: string | number | null) => (v == null || v === "" ? "-" : `${Math.round(Number(v)).toLocaleString()}㎡`);
 const fee = (v: string | number | null) => (v == null || v === "" || !Number(v) ? "-" : shortWon(Number(v)));
+/** ㎡당 공사비(만원), 단위가 틀린 값(㎡당 30만 원 미만·3천만 원 초과)은 '-' */
+const perM2 = (cost: string | number | null, area: string | number | null) => {
+  const c = Number(cost), a = Number(area);
+  if (!c || !a || a < 30) return "-";
+  const v = c / a;
+  return v < 300_000 || v > 30_000_000 ? "-" : `${(v / 10_000).toLocaleString("ko-KR", { maximumFractionDigits: 0 })}만원`;
+};
 
 export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boolean; akey: string }) {
   const [d, setD] = useState<ArchitectDetail | null>(null);
@@ -181,14 +189,42 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
         </nav>
 
         <section className="panel" id="relation">
-          <details className="fold">
+          <details className="fold" open>
           <summary>
             <h3 style={{ margin: 0, display: "inline" }}>&apos;{a.name}&apos; 건축가의 관계 데이터</h3>
           </summary>
           <div className="notice info small">
             이 사무소가 입상한 공모의 심사위원과 함께 입상한 사무소를 모은 통계입니다(예비 위원 제외). 표결·채점 같은 심사의 구체적 맥락은 반영하지 않습니다.
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(420px, 100%), 1fr))", gap: 16 }}>
+            <div>
+              <b className="small">입상 공모를 심사한 위원 관계도 (총 {d.jurorLinks.length}명)</b>
+              <RelationGraph
+                center={a.name}
+                nodes={d.jurorLinks.map((j) => ({ id: j.judge_no, name: j.name, sub: [j.org, j.win ? `그중 당선 ${j.win}회` : ""].filter(Boolean).join(" · "), n: j.n, href: jurorHref(j.judge_no) }))}
+                unit="입상 때 심사"
+                label={`${a.name}이(가) 입상한 공모를 심사한 위원 관계도`}
+                note={`가운데가 이 사무소, 둘레가 이 사무소가 입상한 공모를 심사한 위원입니다(많이 심사한 ${Math.min(14, d.jurorLinks.length)}명). 원 안 숫자와 선 굵기가 입상 때 심사한 횟수입니다. 이름을 누르면 그 위원 화면으로 갑니다.`}
+              />
+            </div>
+            <div>
+              <b className="small">같은 공모에서 함께 입상한 사무소 관계도 (총 {d.coFirms.length}곳)</b>
+              {d.coFirms.length ? (
+                <RelationGraph
+                  center={a.name}
+                  nodes={d.coFirms.map((c) => ({ id: c.key, name: c.name, n: c.n, href: architectHref(c.key) }))}
+                  unit="함께 입상"
+                  label={`${a.name}과(와) 함께 입상한 사무소 관계도`}
+                  note={`가운데가 이 사무소, 둘레가 같은 공모에서 함께 입상한 사무소입니다(많이 함께한 ${Math.min(14, d.coFirms.length)}곳). 원 안 숫자와 선 굵기가 함께 입상한 횟수입니다.`}
+                />
+              ) : (
+                <div className="small muted">함께 입상한 사무소 정보가 없습니다(2등 이하 입상은 건축HUB 공모만 공개).</div>
+              )}
+            </div>
+          </div>
+          <details className="fold" style={{ marginTop: 12 }}>
+            <summary className="small">관계 데이터 표로 보기</summary>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(340px, 100%), 1fr))", gap: 16 }}>
             <div>
               <b className="small">입상 공모를 심사한 위원 (총 {d.jurorLinks.length}명)</b>
               <div className="table-wrap" style={{ marginTop: 4 }}>
@@ -234,10 +270,14 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
             </div>
           </div>
           </details>
+          </details>
         </section>
 
         <section className="panel" id="analysis">
           <h3 style={{ margin: "0 0 8px" }}>입상한 공모전 분석</h3>
+          <b className="small">입상 공모 규모: 연면적과 ㎡당 공사비</b>
+          <ScaleChart rows={d.rows} scaleRef={d.scaleRef} kind="입상" listName="입상한 공모전" />
+          <div style={{ height: 12 }} />
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 16 }}>
             <div>
               <b className="small">지역</b>
@@ -280,6 +320,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                   <th>사업범위</th>
                   <th>카테고리</th>
                   <th className="num">연면적</th>
+                  <th className="num">㎡당 공사비</th>
                   <th className="num">설계비</th>
                 </tr>
               </thead>
@@ -327,6 +368,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
                     <td className="nowrap">{r.arch_act ?? "-"}</td>
                     <td className="nowrap">{r.usage}</td>
                     <td className="num">{m2(r.scale_m2)}</td>
+                    <td className="num">{perM2(r.construct_cost, r.scale_m2)}</td>
                     <td className="num">{fee(r.design_fee)}</td>
                   </tr>
                 ))}

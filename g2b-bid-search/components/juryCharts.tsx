@@ -1,5 +1,5 @@
 "use client";
-// 심사위원 상세의 그래프: 위촉 공모 규모(연면적·㎡당 공사비), 당선·입상 건축가(소재지 도넛 + 순위), 공동 위촉 심사위원 관계도.
+// 심사위원·건축가 상세의 그래프: 위촉 공모 규모(연면적·㎡당 공사비), 당선·입상 건축가(소재지 도넛 + 순위), 공동 위촉 심사위원 관계도.
 // 색: 하나의 계열은 브랜드 파랑, '동일 권역 외'·참고선은 회색. 값·이름 글자는 글자색으로만 쓴다.
 import Link from "next/link";
 import { useState } from "react";
@@ -35,7 +35,9 @@ function Tile({ k, v, cmp, note }: { k: string; v: string; cmp?: string; note?: 
 }
 
 /** 연면적(가로, 로그 눈금)과 ㎡당 공사비(세로) 점 그래프 + 전체 공모 중앙값 참고선 */
-export function ScaleChart({ rows, scaleRef }: { rows: JurorDetail["rows"]; scaleRef: JurorDetail["scaleRef"] }) {
+type ScaleRow = { id: string; title: string; scale_m2: string | number | null; construct_cost: string | number | null; design_fee: string | number | null };
+
+export function ScaleChart({ rows, scaleRef, kind = "위촉", listName = "위촉된 공모" }: { rows: ScaleRow[]; scaleRef: JurorDetail["scaleRef"]; kind?: string; listName?: string }) {
   const [hover, setHover] = useState<ScalePoint | null>(null);
   const pts: ScalePoint[] = rows
     .map((r) => {
@@ -69,15 +71,15 @@ export function ScaleChart({ rows, scaleRef }: { rows: JurorDetail["rows"]; scal
   return (
     <div>
       <div className="cards">
-        <Tile k="위촉 공모 연면적(중앙값)" v={mArea ? `${fmt(mArea)}㎡` : "-"} cmp={vs(mArea, scaleRef.area)} note={`${pts.length}건`} />
+        <Tile k={`${kind} 공모 연면적(중앙값)`} v={mArea ? `${fmt(mArea)}㎡` : "-"} cmp={vs(mArea, scaleRef.area)} note={`${pts.length}건`} />
         <Tile k="㎡당 공사비(중앙값)" v={mCost ? man(mCost) : "-"} cmp={vs(mCost, scaleRef.costPerM2)} note={`${withCost.length}건`} />
         <Tile k="㎡당 설계비(중앙값)" v={mFee ? man(mFee) : "-"} cmp={vs(mFee, scaleRef.feePerM2)} />
       </div>
       {withCost.length < 2 ? (
-        <div className="small muted">연면적과 공사비가 함께 있는 위촉 공모가 {withCost.length}건이라 그래프를 그리지 않습니다.</div>
+        <div className="small muted">연면적과 공사비가 함께 있는 {kind} 공모가 {withCost.length}건이라 그래프를 그리지 않습니다.</div>
       ) : (
         <div style={{ position: "relative", maxWidth: W }}>
-          <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="위촉 공모의 연면적과 ㎡당 공사비 점 그래프">
+          <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${kind} 공모의 연면적과 ㎡당 공사비 점 그래프`}>
             {yTicks.map((t) => (
               <g key={t}>
                 <line x1={L} x2={W - R} y1={Y(t)} y2={Y(t)} stroke="var(--line)" />
@@ -136,7 +138,7 @@ export function ScaleChart({ rows, scaleRef }: { rows: JurorDetail["rows"]; scal
         </div>
       )}
       <div className="small muted">
-        점 하나가 위촉된 공모 하나입니다(연면적과 공사비가 공개된 공모만, 세움터 공모는 공고된 공사비 기준). 점선은 빌드톡에 모인 전체 공모의 중앙값입니다. 공모별 값은 아래 &apos;위촉된 공모&apos; 표에도
+        점 하나가 {kind === "위촉" ? "위촉된" : `${kind}한`} 공모 하나입니다(연면적과 공사비가 공개된 공모만, 세움터 공모는 공고된 공사비 기준). 점선은 빌드톡에 모인 전체 공모의 중앙값입니다. 공모별 값은 아래 &apos;{listName}&apos; 표에도
         있습니다.
       </div>
     </div>
@@ -261,59 +263,74 @@ export function FirmPanel({ title, firms, kind, empty }: { title: string; firms:
   );
 }
 
-/* ---------------- 공동 위촉 심사위원 관계도 ---------------- */
+/* ---------------- 관계도: 가운데 한 사람(사무소), 둘레에 자주 함께한 상대 ---------------- */
 
-export function CoJurorGraph({ name, co }: { name: string; co: JurorDetail["coJurors"] }) {
+export type RelNode = { id: string; name: string; sub?: string | null; n: number; href: string };
+
+export function RelationGraph({ center, nodes: all, unit, label, note }: { center: string; nodes: RelNode[]; unit: string; label: string; note: string }) {
   const [hover, setHover] = useState<string | null>(null);
-  const top = co.slice(0, 14);
-  if (!top.length) return <div className="small muted">함께 위촉된 심사위원 기록이 없습니다.</div>;
+  const top = all.slice(0, 14);
+  if (!top.length) return <div className="small muted">관계 기록이 없습니다.</div>;
   const W = 640, H = 420, C = { x: W / 2, y: H / 2 }, Rr = 165;
-  const max = top[0].n;
+  const max = Math.max(...top.map((c) => c.n));
   const nodes = top.map((c, k) => {
     const a = (k / top.length) * Math.PI * 2 - Math.PI / 2;
     return { ...c, x: C.x + Rr * Math.cos(a) * 1.35, y: C.y + Rr * Math.sin(a), a };
   });
+  const short = (t: string, m: number) => (t.length > m ? `${t.slice(0, m - 1)}…` : t);
   return (
     <div style={{ maxWidth: W }}>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`${name} 위원과 함께 위촉된 심사위원 관계도`}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={label}>
         {nodes.map((c) => (
           <line
-            key={`l${c.judge_no}`}
+            key={`l${c.id}`}
             x1={C.x}
             y1={C.y}
             x2={c.x}
             y2={c.y}
-            stroke={hover && hover !== c.judge_no ? "var(--line)" : BRAND}
-            strokeOpacity={hover === c.judge_no ? 1 : 0.35 + 0.5 * (c.n / max)}
+            stroke={hover && hover !== c.id ? "var(--line)" : BRAND}
+            strokeOpacity={hover === c.id ? 1 : 0.35 + 0.5 * (c.n / max)}
             strokeWidth={1.5 + 6 * (c.n / max)}
             strokeLinecap="round"
           />
         ))}
-        <circle cx={C.x} cy={C.y} r={34} fill={BRAND} />
-        <text x={C.x} y={C.y + 6} textAnchor="middle" fontSize="16" fontWeight="700" fill="#fff">
-          {name}
+        <circle cx={C.x} cy={C.y} r={center.length > 4 ? 46 : 34} fill={BRAND} />
+        <text x={C.x} y={C.y + 6} textAnchor="middle" fontSize={center.length > 4 ? 13 : 16} fontWeight="700" fill="#fff">
+          {short(center, 8)}
         </text>
         {nodes.map((c) => (
-          <a key={c.judge_no} href={jurorHref(c.judge_no)}>
-            <g onMouseEnter={() => setHover(c.judge_no)} onMouseLeave={() => setHover(null)} style={{ cursor: "pointer" }}>
+          <a key={c.id} href={c.href}>
+            <g onMouseEnter={() => setHover(c.id)} onMouseLeave={() => setHover(null)} style={{ cursor: "pointer" }}>
               <circle cx={c.x} cy={c.y} r={10 + 8 * (c.n / max)} fill="#fff" stroke={BRAND} strokeWidth={2} />
               <text x={c.x} y={c.y + 5} textAnchor="middle" fontSize="13" fontWeight="700" fill="var(--text)">
                 {c.n}
               </text>
-              <text x={c.x} y={Math.sin(c.a) < -0.3 ? c.y - (16 + 8 * (c.n / max)) : c.y + 22 + 8 * (c.n / max) + 6} textAnchor="middle" fontSize="15" fill="var(--text)">
-                {c.name}
+              <text x={c.x} y={Math.sin(c.a) < -0.3 ? c.y - (16 + 8 * (c.n / max)) : c.y + 22 + 8 * (c.n / max) + 6} textAnchor="middle" fontSize={c.name.length > 6 ? 13 : 15} fill="var(--text)">
+                {short(c.name, 10)}
               </text>
               <title>
                 {c.name}
-                {c.org ? ` · ${c.org}` : ""} · 함께 위촉 {c.n}회
+                {c.sub ? ` · ${c.sub}` : ""} · {unit} {c.n}회
               </title>
             </g>
           </a>
         ))}
       </svg>
-      <div className="small muted">
-        가운데가 이 위원, 둘레가 같은 공모에 함께 위촉된 위원입니다(많이 함께한 {top.length}명). 원 안 숫자와 선 굵기가 함께 위촉된 횟수입니다. 이름을 누르면 그 위원 화면으로 갑니다.
-      </div>
+      <div className="small muted">{note}</div>
     </div>
+  );
+}
+
+export function CoJurorGraph({ name, co }: { name: string; co: JurorDetail["coJurors"] }) {
+  const top = co.slice(0, 14);
+  if (!top.length) return <div className="small muted">함께 위촉된 심사위원 기록이 없습니다.</div>;
+  return (
+    <RelationGraph
+      center={name}
+      nodes={co.map((c) => ({ id: c.judge_no, name: c.name, sub: c.org, n: c.n, href: jurorHref(c.judge_no) }))}
+      unit="함께 위촉"
+      label={`${name} 위원과 함께 위촉된 심사위원 관계도`}
+      note={`가운데가 이 위원, 둘레가 같은 공모에 함께 위촉된 위원입니다(많이 함께한 ${top.length}명). 원 안 숫자와 선 굵기가 함께 위촉된 횟수입니다. 이름을 누르면 그 위원 화면으로 갑니다.`}
+    />
   );
 }
