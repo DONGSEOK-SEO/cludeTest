@@ -10,7 +10,7 @@ import { CoJurorGraph, FirmPanel, ScaleChart } from "./juryCharts";
 /** 막대 목록(지역·주용도 분포) */
 function Bars({ items, total, max = 8 }: { items: JurorCount[]; total: number; max?: number }) {
   if (!items.length) return <div className="small muted">자료 없음</div>;
-  const top = items[0].n;
+  const top = Math.max(1, ...items.slice(0, max).map((it) => it.n));
   return (
     <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4 }}>
       {items.slice(0, max).map((it) => (
