@@ -42,7 +42,9 @@ export function ScaleChart({ rows, scaleRef }: { rows: JurorDetail["rows"]; scal
       const area = n(r.scale_m2);
       const cost = n(r.construct_cost);
       const fee = n(r.design_fee);
-      return area && area >= 30 ? { id: r.id, title: r.title, area, cost: cost && cost > 0 ? cost / area : null, fee: fee && fee > 0 ? fee / area : null } : null;
+      // 단위가 틀린 값(㎡당 30만 원 미만·3천만 원 초과)은 뺀다
+      const ok = (v: number | null, lo: number, hi: number) => (v && v > 0 && v / area! >= lo && v / area! <= hi ? v / area! : null);
+      return area && area >= 30 ? { id: r.id, title: r.title, area, cost: ok(cost, 300_000, 30_000_000), fee: ok(fee, 5_000, 3_000_000) } : null;
     })
     .filter((p): p is ScalePoint => p != null);
   const withCost = pts.filter((p) => p.cost != null) as (ScalePoint & { cost: number })[];
@@ -134,7 +136,7 @@ export function ScaleChart({ rows, scaleRef }: { rows: JurorDetail["rows"]; scal
         </div>
       )}
       <div className="small muted">
-        점 하나가 위촉된 공모 하나입니다(공고문·건축HUB에 연면적과 공사비가 있는 공모만). 점선은 빌드톡에 모인 전체 공모의 중앙값입니다. 공모별 값은 아래 &apos;위촉된 공모&apos; 표에도
+        점 하나가 위촉된 공모 하나입니다(연면적과 공사비가 공개된 공모만, 세움터 공모는 공고된 공사비 기준). 점선은 빌드톡에 모인 전체 공모의 중앙값입니다. 공모별 값은 아래 &apos;위촉된 공모&apos; 표에도
         있습니다.
       </div>
     </div>
