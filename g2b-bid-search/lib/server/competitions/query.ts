@@ -17,10 +17,11 @@ import { archActFromText } from "./archAct";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const PAGE_SIZE = 50;
 export const EXPORT_LIMIT = 5000;
-// 나중에 더한 열(link_url)이 아직 없는 DB에서도 조회가 되게, 인스턴스마다 처음 한 번 열을 붙인다(이미 있으면 아무 일도 안 함)
+// 나중에 더한 열(link_url, extra)이 아직 없는 DB에서도 조회가 되게, 인스턴스마다 처음 한 번 열을 붙인다(이미 있으면 아무 일도 안 함)
 let columnsReady: Promise<unknown> | null = null;
 function ready() {
-  columnsReady ??= q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT`).catch((e) => {
+  // extra(2026-12-14)도 같은 방식: 상세 조회가 매일 수집(ensureSchema)보다 먼저 배포되면 열이 없어 오류가 났다
+  columnsReady ??= q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT, ADD COLUMN IF NOT EXISTS extra JSONB`).catch((e) => {
     columnsReady = null;
     throw e;
   });
