@@ -169,7 +169,7 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
 }
 
 /** 설계공모 자체가 아닌 공고: 공모 관리(운영·위탁) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행, 전산 유지보수 제안공모 */
-const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어|행사\s*대행|용역\s*사업자\s*선정/; // 끝 두 개: 스코어러 비교(2026-12-11)에서 찾은 건축 설계공모가 아닌 공고
+const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어|행사\s*대행|용역\s*사업자\s*선정|만족도\s*조사|연구\s*과제|총괄\s*대행|지침\s*수립|설계\s*공모\s*관리/; // 끝 두 개: 스코어러 비교(2026-12-11)에서 찾은 건축 설계공모가 아닌 공고
 /** 공고명만으로 인정할 때: "제안공모"는 전산·용역 제안서 공모에도 쓰여서 건축 낱말이 같이 있어야 한다 */
 const isCompetitionTitle = (t: string) => /설계\s*공모/.test(t) || (/제안\s*공모/.test(t) && /설계|건축|건립|신축|증축|개축|리모델링|센터|청사|학교|시설/.test(t));
 
@@ -329,12 +329,17 @@ export async function download(url: string): Promise<Buffer | null> {
  * 을 채운다. 명단을 제출 마감일에 공개하는 공모도 있어서, 명단을 못 찾은 진행중 공모는 3일마다 다시 본다.
  */
 async function collectG2bDocs(deadline: number) {
-  const rows = await q<{ id: string; files: { name: string; url: string }[]; has_jurors: boolean }>(
-    `SELECT c.id, c.files, EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id) AS has_jurors
+  const rows = await q<{ id: string; pbp_no: string; files: { name: string; url: string }[]; has_jurors: boolean; recheck: boolean }>(
+    `SELECT c.id, c.pbp_no, c.files, EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id) AS has_jurors,
+            c.detail_at IS NOT NULL AS recheck
        FROM competitions c
       WHERE c.source='g2b' AND c.dup_of IS NULL AND c.files IS NOT NULL
-        AND (c.detail_at IS NULL OR (c.status='ongoing' AND c.detail_at < now() - interval '3 days'
-             AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id))
+        AND (c.detail_at IS NULL OR (c.detail_at < now() - interval '3 days'
+             AND NOT EXISTS (SELECT 1 FROM competition_jurors j WHERE j.competition_id = c.id)
+             -- 명단을 늦게(제출 마감·심사 뒤 정정공고로) 붙이는 기관이 많아서, 마감이 지난 공모도 심사 뒤 한 달까지 다시 본다(2026-12-14)
+             AND (c.status='ongoing' OR COALESCE(c.review_date,
+                    CASE WHEN c.submit_end ~ '^\d{4}-\d{2}-\d{2}' THEN substr(c.submit_end, 1, 10)::date + 21 END,
+                    c.notice_date + 90) >= current_date - 30))
              -- 사업범위를 읽기 전에 공고문을 읽은 공모는 사업범위만 보러 한 번 더(docs_at으로 한 번만)
              OR (c.arch_act IS NULL AND c.docs_at IS NULL))
       ORDER BY c.notice_date DESC NULLS LAST LIMIT 200`,
@@ -344,10 +349,31 @@ async function collectG2bDocs(deadline: number) {
   let withInfo = 0;
   let downloads = 0;
   const errors: string[] = [];
+  let refreshed = 0;
   for (const r of rows) {
     if (Date.now() > deadline) break;
+    // 다시 볼 때는 나라장터 최신 차수(정정공고)의 첨부 목록을 받아 새로 붙은 파일을 먼저 읽는다
+    let fresh = new Set<string>();
+    if (r.recheck && r.pbp_no) {
+      try {
+        const latest = await g2bFilesByNo(r.pbp_no);
+        const old = new Set(r.files.map((f) => f.name));
+        const added = latest.filter((f) => !old.has(f.name));
+        if (latest.length) {
+          if (added.length) {
+            await q(`UPDATE competitions SET files = $2::jsonb WHERE id = $1`, [r.id, JSON.stringify(latest)]);
+            refreshed++;
+          }
+          r.files = latest;
+          fresh = new Set(added.map((f) => f.name));
+        }
+      } catch (e) {
+        errors.push(`${r.id} 첨부 목록: ${(e as Error).message}`);
+      }
+    }
     // 공고문(개요·일정이 모여 있음) → 지침서 → 심사 지침(명단) 순으로, hwp·hwpx만
-    const rank = (n: string) => (/공고/.test(n) ? 0 : /지침/.test(n) && !/심사/.test(n) ? 1 : 2);
+    // 새로 붙은 파일과 이름에 '명단'이 있는 파일을 먼저
+    const rank = (n: string) => (fresh.has(n) || /명단/.test(n) ? -1 : /공고/.test(n) ? 0 : /지침/.test(n) && !/심사/.test(n) ? 1 : 2);
     // pdf도 읽는다(명단이 공모지침서 pdf에만 있는 공모가 있음, 2026-12-10 영광군 군서면). 같은 문서의 hwp가 있으면 pdf는 건너뛴다
     const base = (n: string) => n.replace(/\.(hwpx?|pdf)$/i, "").replace(/\s+/g, "");
     const hwpBases = new Set(r.files.filter((f) => /\.hwpx?$/i.test(f.name)).map((f) => base(f.name)));
@@ -412,7 +438,7 @@ async function collectG2bDocs(deadline: number) {
     );
     checked++;
   }
-  return { checked, jurorsFilled: filled, withInfo, downloads, queued: rows.length, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
+  return { checked, jurorsFilled: filled, withInfo, downloads, queued: rows.length, filesRefreshed: refreshed, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
 }
 
 /** 세움터 심사위원 이름 → 심사위원 번호. 건축HUB에 같은 이름이 한 명뿐이면 그 번호를 써서 심사 이력을 같이 센다 */
@@ -774,6 +800,12 @@ interface DupRow {
  * - 나라장터: 같은 기관이 같은 공모를 공고번호를 바꿔 다시 낸 것(재공고)은 가장 최근 것만 남긴다
  * - 이름 비교(titleKey 앞 8글자)와 공고일 60일 안쪽으로 같은 공모를 찾는다
  */
+/** "심사위원 변경 공고문(학성새벽시장 … 설계공모 공고)" 같은 딸린 공고: 괄호 안 공모 이름. 아니면 null */
+export function rosterNoticeOf(title: string): string | null {
+  const m = title.match(/심사\s*위원[^()]{0,20}(?:변경|명단|선정|공개)[^()]{0,10}\((.{6,})\)\s*$/);
+  return m ? m[1].replace(/\s*공고\s*$/, "").trim() : null;
+}
+
 async function markDuplicates() {
   const rows = (
     await q<DupRow>(
@@ -781,8 +813,10 @@ async function markDuplicates() {
         ORDER BY notice_date DESC NULLS LAST, id DESC`,
     )
   ).map((r) => {
-    const key = titleKey(r.title);
-    const lk = looseKey(r.title);
+    // 딸린 공고(심사위원 변경 공고)는 괄호 안 원래 공모 이름으로 비교한다
+    const base = (r.source === "g2b" && rosterNoticeOf(r.title)) || r.title;
+    const key = titleKey(base);
+    const lk = looseKey(base);
     return { ...r, key, head: key.slice(0, 8), lk, tg: trigrams(lk), t: r.notice_date ? new Date(r.notice_date).getTime() : null };
   });
   type Row = (typeof rows)[number];
@@ -823,14 +857,17 @@ async function markDuplicates() {
   let g2bLinked = 0;
   let repeated = 0;
   for (const g of g2b) {
-    const key = `${g.org_name ?? ""}|${titleKey(g.title)}`;
-    let t: string | null = keeper.get(key) ?? null;
+    const notice = rosterNoticeOf(g.title) != null;
+    const key = `${g.org_name ?? ""}|${g.key}`;
+    let t: string | null = notice ? null : (keeper.get(key) ?? null);
     if (t) repeated++;
     else {
-      keeper.set(key, g.id);
+      if (!notice) keeper.set(key, g.id);
       t =
         find(hub, g) ?? find(eaisShown, g) ?? find(seoulShown, g) ??
-        findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g);
+        findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g) ??
+        // 딸린 공고는 나라장터의 원래 공모 공고에도 붙인다
+        (notice ? (find(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g) ?? findLoose(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g)) : null);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
@@ -844,7 +881,19 @@ async function markDuplicates() {
       [part.map(([id]) => id), part.map(([, dup]) => dup)],
     );
   }
+  // 딸린 공고에서 읽은 심사위원은 명단이 없는 원래 공모로 옮겨 적는다(변경 공고라 그 명단이 최신)
+  const notices = g2b.filter((g) => rosterNoticeOf(g.title) && target.get(g.id)).map((g) => [g.id, target.get(g.id)!] as const);
+  for (const [from, to] of notices) {
+    await q(
+      `INSERT INTO competition_jurors (competition_id, judge_no, name, org, position, reserve, fields, ord)
+       SELECT $2, j.judge_no, j.name, j.org, j.position, j.reserve, j.fields, j.ord FROM competition_jurors j
+        WHERE j.competition_id = $1 AND NOT EXISTS (SELECT 1 FROM competition_jurors x WHERE x.competition_id = $2)
+       ON CONFLICT DO NOTHING`,
+      [from, to],
+    );
+  }
   return {
+    rosterNotices: notices.length,
     eaisInHub,
     eaisOnly: eais.length - eaisInHub,
     seoulLinked,
