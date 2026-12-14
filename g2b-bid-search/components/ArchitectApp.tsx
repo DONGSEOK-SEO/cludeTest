@@ -40,6 +40,11 @@ const TABS = [
 
 const m2 = (v: string | number | null) => (v == null || v === "" ? "-" : `${Math.round(Number(v)).toLocaleString()}㎡`);
 const fee = (v: string | number | null) => (v == null || v === "" || !Number(v) ? "-" : shortWon(Number(v)));
+/** 관계도 글자용 짧은 사무소 이름: (주)·주식회사·건축사사무소 떼기(전체 이름은 마우스를 올리면 보임) */
+const firmShort = (v: string) => {
+  const t = v.replace(/\(주\)|㈜|주식회사|\(유\)|유한회사/g, "").replace(/종합건축사사무소|건축사사무소/g, "").replace(/\s+/g, " ").trim();
+  return t.length >= 2 ? t : v;
+};
 /** ㎡당 공사비(만원), 단위가 틀린 값(㎡당 30만 원 미만·3천만 원 초과)은 '-' */
 const perM2 = (cost: string | number | null, area: string | number | null) => {
   const c = Number(cost), a = Number(area);
@@ -200,7 +205,7 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
             <div>
               <b className="small">입상 공모를 심사한 위원 관계도 (총 {d.jurorLinks.length}명)</b>
               <RelationGraph
-                center={a.name}
+                center={firmShort(a.name)}
                 nodes={d.jurorLinks.map((j) => ({ id: j.judge_no, name: j.name, sub: [j.org, j.win ? `그중 당선 ${j.win}회` : ""].filter(Boolean).join(" · "), n: j.n, href: jurorHref(j.judge_no) }))}
                 unit="입상 때 심사"
                 label={`${a.name}이(가) 입상한 공모를 심사한 위원 관계도`}
@@ -211,8 +216,8 @@ export default function ArchitectApp({ authEnabled, akey }: { authEnabled: boole
               <b className="small">같은 공모에서 함께 입상한 사무소 관계도 (총 {d.coFirms.length}곳)</b>
               {d.coFirms.length ? (
                 <RelationGraph
-                  center={a.name}
-                  nodes={d.coFirms.map((c) => ({ id: c.key, name: c.name, n: c.n, href: architectHref(c.key) }))}
+                  center={firmShort(a.name)}
+                  nodes={d.coFirms.map((c) => ({ id: c.key, name: firmShort(c.name), sub: c.name, n: c.n, href: architectHref(c.key) }))}
                   unit="함께 입상"
                   label={`${a.name}과(와) 함께 입상한 사무소 관계도`}
                   note={`가운데가 이 사무소, 둘레가 같은 공모에서 함께 입상한 사무소입니다(많이 함께한 ${Math.min(14, d.coFirms.length)}곳). 원 안 숫자와 선 굵기가 함께 입상한 횟수입니다.`}
