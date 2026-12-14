@@ -80,6 +80,8 @@ export interface CompetitionDetail {
   purpose: string | null;
   dept: string | null;
   schedule: { name: string; date: string }[];
+  /** 참가등록 시작·방식, 작품 접수 방식, 참가자격, 대지면적(㎡) */
+  extra: { regStart?: string; regWay?: string; submitWay?: string; qualify?: string; siteArea?: number };
   jurors: Juror[];
   winners: Winner[];
 }

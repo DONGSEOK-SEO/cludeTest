@@ -144,8 +144,11 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
   const sched: [string, string][] = [];
   const add = (k: string, v: string | null | undefined) => v && sched.push([k, v]);
   add("공고일", it.notice_at);
+  add("참가등록 시작", d.extra.regStart);
   add("참가등록 마감", it.reg_end);
+  add("참가등록 방식", d.extra.regWay);
   add(it.source === "g2b" ? "제출(입찰) 마감" : "작품 제출 마감", it.submit_end);
+  add("작품 접수 방식", d.extra.submitWay);
   add("심사일", it.review_date);
   add("당선작 발표", it.announce_date);
   for (const s of d.schedule) if (!sched.some(([k]) => k === s.name)) sched.push([s.name, s.date]);
@@ -216,6 +219,8 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
                   )}
                 </Pair>
                 <Pair k="연면적">{scale ? m2(scale) : null}</Pair>
+                <Pair k="대지면적">{d.extra.siteArea ? m2(Number(d.extra.siteArea)) : null}</Pair>
+                <Pair k="참가자격">{d.extra.qualify}</Pair>
                 <Pair k="설계비">{fullWon(fee)}</Pair>
                 <Pair k="공사비">{fullWon(cost)}</Pair>
                 <Pair k="총사업비">{fullWon(total)}</Pair>

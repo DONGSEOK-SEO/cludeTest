@@ -410,6 +410,7 @@ export interface DocInfo {
   usage?: string;
   scaleM2?: number;
   constructCost?: number;
+  siteArea?: number; // 대지면적(㎡)
   designFee?: number;
   location?: string;
   regEnd?: string;
@@ -516,6 +517,7 @@ export function extractInfo(text: string): DocInfo {
     return normalizeUsage(t);
   });
   out.scaleM2 = first(lines, ["건축연면적", "연면적", "사업규모", "시설규모", "건축규모"], (v) => (/이상|이하|미만|초과|내외/.test(v) ? null : area(v)));
+  out.siteArea = first(lines, ["대지면적", "부지면적", "사업부지면적"], (v) => (/이상|이하|미만|초과|내외/.test(v) ? null : area(v)));
   out.constructCost = first(lines, ["예정공사비", "추정공사비", "예정총공사비", "시설공사비", "총공사비"], money);
   out.designFee = first(lines, ["예정설계용역비", "예정설계비", "설계용역비", "예정용역금액", "설계비"], money);
   out.location = first(lines, ["대지위치", "부지위치", "사업위치", "현장위치"], (v) => {

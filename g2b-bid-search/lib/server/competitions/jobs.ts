@@ -169,7 +169,7 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
 }
 
 /** 설계공모 자체가 아닌 공고: 공모 관리(운영·위탁) 용역, 취소공고, 행사 운영 용역, 공모 심사·운영 대행, 전산 유지보수 제안공모 */
-const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어/;
+const NOT_COMPETITION = /관리\s*용역|운영\s*용역|취소\s*공고|축제|운영\s*대행|심사\s*대행|운영\s*위탁|관리\s*위탁|유지\s*[·및]?\s*보수|전산\s*(?:경영|관리|시스템)|소프트웨어|행사\s*대행|용역\s*사업자\s*선정/; // 끝 두 개: 스코어러 비교(2026-12-11)에서 찾은 건축 설계공모가 아닌 공고
 /** 공고명만으로 인정할 때: "제안공모"는 전산·용역 제안서 공모에도 쓰여서 건축 낱말이 같이 있어야 한다 */
 const isCompetitionTitle = (t: string) => /설계\s*공모/.test(t) || (/제안\s*공모/.test(t) && /설계|건축|건립|신축|증축|개축|리모델링|센터|청사|학교|시설/.test(t));
 
@@ -390,6 +390,7 @@ async function collectG2bDocs(deadline: number) {
          construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
          reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
          announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12), docs_at = now(),
+         extra = CASE WHEN $13::numeric IS NULL THEN extra ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('siteArea', $13::numeric) END,
          status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
                        WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
        WHERE id = $1`,
@@ -406,6 +407,7 @@ async function collectG2bDocs(deadline: number) {
         info.reviewDate ?? null,
         info.announceDate ?? null,
         info.archAct ?? null,
+        info.siteArea ?? null,
       ],
     );
     checked++;
@@ -441,22 +443,23 @@ async function collectEais() {
   const ids = await q<{ id: string; pbp_no: string }>(
     `INSERT INTO competitions (source, pbp_no, cycl, title, method, usage, scale_m2, org_name, org_type, dept, location, sido,
        total_cost, design_fee, notice_at, notice_date, reg_end, submit_end, review_date, announce_date, status, step, has_result,
-       intl, repbp, link_url, files, detail_at, winners_at)
+       intl, repbp, link_url, files, detail_at, winners_at, extra)
      SELECT 'eais', t.seq, '1', t.title, t.method, t.usage, t.scale, t.org, t.otype, t.dept, t.loc, t.sido,
             t.tcost, t.dfee, t.notice, substr(t.notice, 1, 10)::date, t.reg, t.submit, t.review::date, t.ann, t.status, t.stat, t.res,
-            t.intl, t.repbp, t.link, t.files::jsonb, now(), CASE WHEN t.res THEN now() END
+            t.intl, t.repbp, t.link, t.files::jsonb, now(), CASE WHEN t.res THEN now() END, t.extra::jsonb
        FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::numeric[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
                    $11::bigint[], $12::bigint[], $13::text[], $14::text[], $15::text[], $16::text[], $17::text[], $18::text[], $19::text[],
-                   $20::boolean[], $21::boolean[], $22::boolean[], $23::text[], $24::text[])
+                   $20::boolean[], $21::boolean[], $22::boolean[], $23::text[], $24::text[], $25::text[])
             AS t(seq, title, method, usage, scale, org, otype, dept, loc, sido, tcost, dfee, notice, reg, submit, review, ann, status, stat,
-                 res, intl, repbp, link, files)
+                 res, intl, repbp, link, files, extra)
      ON CONFLICT (source, pbp_no, cycl) DO UPDATE SET title=EXCLUDED.title, method=EXCLUDED.method, usage=EXCLUDED.usage,
        scale_m2=EXCLUDED.scale_m2, org_name=EXCLUDED.org_name, org_type=EXCLUDED.org_type, dept=EXCLUDED.dept, location=EXCLUDED.location,
        sido=EXCLUDED.sido, total_cost=EXCLUDED.total_cost, design_fee=EXCLUDED.design_fee, notice_at=EXCLUDED.notice_at,
        notice_date=EXCLUDED.notice_date, reg_end=EXCLUDED.reg_end, submit_end=EXCLUDED.submit_end, review_date=EXCLUDED.review_date,
        announce_date=EXCLUDED.announce_date, status=EXCLUDED.status, step=EXCLUDED.step, has_result=EXCLUDED.has_result,
        intl=EXCLUDED.intl, repbp=EXCLUDED.repbp, link_url=EXCLUDED.link_url, files=EXCLUDED.files, detail_at=now(),
-       winners_at=CASE WHEN EXCLUDED.has_result THEN now() ELSE competitions.winners_at END, fetched_at=now()
+       winners_at=CASE WHEN EXCLUDED.has_result THEN now() ELSE competitions.winners_at END, fetched_at=now(),
+       extra=coalesce(competitions.extra, '{}'::jsonb) || EXCLUDED.extra
      RETURNING id, pbp_no`,
     [
       col((i) => i.seq),
@@ -485,6 +488,7 @@ async function collectEais() {
       col((i) =>
         i.files.length ? JSON.stringify(i.files.map((id, k) => ({ name: k === 0 ? "공고서.pdf" : "지침서.pdf", url: eaisFileUrl(id) }))) : null,
       ),
+      col((i) => JSON.stringify(i.extra)),
     ],
   );
   const idOf = new Map(ids.map((r) => [r.pbp_no, r.id]));
@@ -583,7 +587,9 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
         AND (c.docs_at IS NULL OR (
              NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.doc_jurors, '[]')) e WHERE e->>'org' IS NOT NULL)
              -- 진행중은 3일마다, 소속 읽기 규칙을 넓히기(학교 줄임·LH, 2026-12-11) 전에 읽고 못 찾은 공모는 한 번 더
-             AND ((c.status = 'ongoing' AND c.docs_at < now() - interval '3 days') OR c.docs_at < timestamptz '2026-12-11 12:00+09')))
+             AND ((c.status = 'ongoing' AND c.docs_at < now() - interval '3 days') OR c.docs_at < timestamptz '2026-12-11 12:00+09'))
+          -- 공사비·대지면적 읽기를 더하기(2026-12-14) 전에 읽은 공모는 한 번 더(공고문에 있는 값만)
+          OR (c.docs_at < timestamptz '2026-12-14 12:00+09' AND c.construct_cost IS NULL AND c.extra->'siteArea' IS NULL))
       GROUP BY c.id
       ORDER BY c.notice_date DESC NULLS LAST, c.id DESC LIMIT $1`,
     [limit],
@@ -601,9 +607,14 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
     if (Date.now() > deadline) break;
     let found: DocJuror[] = r.names.map((name) => ({ name, org: null, reserve: false }));
     let act: string | null = null;
+    let cost: number | null = null;
+    let site: number | null = null;
     const merge = (text: string | null) => {
       if (!text) return 0;
-      act ??= extractInfo(text).archAct ?? null;
+      const info = extractInfo(text);
+      act ??= info.archAct ?? null;
+      cost ??= info.constructCost ?? null;
+      site ??= info.siteArea ?? null;
       const read = orgsForNames(text, r.names);
       found = found.map((j, k) => (j.org ? j : read[k].org ? read[k] : j));
       return read.filter((j) => j.org).length;
@@ -643,11 +654,12 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
     const n = found.filter((j) => j.org).length;
     if (n) withOrg++;
     orgs += n;
-    await q(`UPDATE competitions SET doc_jurors = $2::jsonb, docs_at = now(), arch_act = COALESCE(arch_act, $3) WHERE id = $1`, [
-      r.id,
-      JSON.stringify(found.map((j) => ({ name: j.name, org: j.org, reserve: j.org ? j.reserve : null }))),
-      act,
-    ]);
+    await q(
+      `UPDATE competitions SET doc_jurors = $2::jsonb, docs_at = now(), arch_act = COALESCE(arch_act, $3), construct_cost = COALESCE(construct_cost, $4),
+         extra = CASE WHEN $5::numeric IS NULL THEN extra ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('siteArea', $5::numeric) END
+       WHERE id = $1`,
+      [r.id, JSON.stringify(found.map((j) => ({ name: j.name, org: j.org, reserve: j.org ? j.reserve : null }))), act, cost, site],
+    );
     done.push(r.id);
     checked++;
   }

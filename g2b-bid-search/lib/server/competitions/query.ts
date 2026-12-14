@@ -146,8 +146,10 @@ export async function exportCompetitions(f: CompetitionQuery) {
 export async function competitionDetail(id: string): Promise<CompetitionDetail | null> {
   await ready();
   if (!/^\d{1,18}$/.test(id)) return null;
-  const [item] = await q<Row & { purpose: string | null; dept: string | null; schedule: { name: string; date: string }[] | null }>(
-    `SELECT ${COLS}, c.purpose, c.dept, c.schedule FROM competitions c WHERE c.id = $1`,
+  const [item] = await q<
+    Row & { purpose: string | null; dept: string | null; schedule: { name: string; date: string }[] | null; extra: CompetitionDetail["extra"] | null }
+  >(
+    `SELECT ${COLS}, c.purpose, c.dept, c.schedule, c.extra FROM competitions c WHERE c.id = $1`,
     [id],
   );
   if (!item) return null;
@@ -164,8 +166,8 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
       [id],
     ),
   ]);
-  const { purpose, dept, schedule, ...rest } = item;
-  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], jurors, winners };
+  const { purpose, dept, schedule, extra, ...rest } = item;
+  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners };
 }
 
 /** 심사위원 한 명이 이 DB에서 심사한 공모 목록 */
