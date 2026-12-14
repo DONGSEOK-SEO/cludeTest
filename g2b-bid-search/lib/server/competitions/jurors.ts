@@ -26,6 +26,8 @@ const PAGE_SIZE = 50;
 const TODAY = `(now() AT TIME ZONE 'Asia/Seoul')::date`;
 const like = (v: string) => `%${v.replace(/[%_\\]/g, "\\$&")}%`;
 export const JUDGE_NO = /^[0-9a-zA-Z-]{4,64}$/;
+/** 이름 대신 들어온 자리표시(건축HUB '미지정' 등): 사람이 아니라 목록·관계에서 뺀다 */
+const NO_NAME = `'미지정', '미정', '미공개', '비공개', '추후공개', '추후 공개', '-'`;
 
 export function parseJurorQuery(p: URLSearchParams): JurorQuery {
   const sort = p.get("sort");
@@ -54,7 +56,7 @@ export async function listJurors(f: JurorQuery): Promise<JurorListResult> {
        SELECT j.judge_no, j.name, j.org, j.reserve, c.id AS cid, c.notice_date, c.notice_at, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
               c.title, c.sido, c.method, c.arch_act, c.usage, c.status, ${PHASE_SQL} AS phase
          FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id
-        WHERE c.dup_of IS NULL),
+        WHERE c.dup_of IS NULL AND j.name NOT IN (${NO_NAME})),
      a AS (
        SELECT judge_no,
               count(*) FILTER (WHERE NOT reserve)::int AS appoint,
@@ -110,7 +112,7 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
     q<DetailRow>(
       `SELECT c.id::text AS id, c.source, c.pbp_no, c.cycl, c.title, c.org_name, c.notice_at, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
               c.status, ${PHASE_SQL} AS phase, c.has_result, c.link_url, c.sido, c.method, c.arch_act, c.usage,
-              c.scale_m2, c.construct_cost, c.design_fee,
+              c.scale_m2, coalesce(c.construct_cost, c.total_cost) AS construct_cost, c.design_fee,
               (SELECT w.company FROM competition_winners w WHERE w.competition_id = c.id ORDER BY w.is_winner DESC, w.rank_sn LIMIT 1) AS winner_company,
               j.reserve, j.name AS j_name, j.org AS j_org, j.position AS j_position, j.fields AS j_fields,
               (SELECT coalesce(json_agg(json_build_object('judge_no', x.judge_no, 'name', x.name, 'reserve', x.reserve) ORDER BY x.reserve, x.ord), '[]')
@@ -126,7 +128,7 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
               count(DISTINCT c.id)::int AS n
          FROM competition_jurors me
          JOIN competitions c ON c.id = me.competition_id AND c.dup_of IS NULL
-         JOIN competition_jurors o ON o.competition_id = me.competition_id AND o.judge_no <> me.judge_no
+         JOIN competition_jurors o ON o.competition_id = me.competition_id AND o.judge_no <> me.judge_no AND o.name NOT IN (${NO_NAME})
         WHERE me.judge_no = $1
         GROUP BY o.judge_no
         ORDER BY n DESC, name`,
@@ -155,7 +157,7 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
     ).catch(() => []),
     q<{ area: string | null; cpm: string | null; fpm: string | null }>(
       `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY scale_m2) AS area,
-              percentile_cont(0.5) WITHIN GROUP (ORDER BY construct_cost / scale_m2) FILTER (WHERE construct_cost > 0) AS cpm,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY coalesce(construct_cost, total_cost) / scale_m2) FILTER (WHERE coalesce(construct_cost, total_cost) > 0) AS cpm,
               percentile_cont(0.5) WITHIN GROUP (ORDER BY design_fee / scale_m2) FILTER (WHERE design_fee > 0) AS fpm
          FROM competitions WHERE dup_of IS NULL AND scale_m2 >= 30`,
     ),
