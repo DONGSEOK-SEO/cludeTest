@@ -6,7 +6,7 @@ import type { CompetitionItem, JurorCount, JurorDetail, JurorListResult, JurorLi
 import { q } from "../db";
 import { archActFromText } from "./archAct";
 import { PHASE_SQL, withUrl } from "./query";
-import { FIRMS, ensureOffices } from "./architects";
+import { FIRMS, ensureOffices, scaleRefAll } from "./architects";
 
 /** 시도 이름을 짧은 꼴로("충청남도"→"충남", "제주특별자치도"→"제주"). 통합시("전남광주…")는 두 지역 모두와 같다고 본다 */
 const SIDO_SHORT: [RegExp, string][] = [
@@ -155,12 +155,7 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
         ORDER BY f.akey, f.cid, f.is_winner DESC`,
       [judgeNo],
     ).catch(() => []),
-    q<{ area: string | null; cpm: string | null; fpm: string | null }>(
-      `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY scale_m2) AS area,
-              percentile_cont(0.5) WITHIN GROUP (ORDER BY coalesce(construct_cost, total_cost) / scale_m2) FILTER (WHERE coalesce(construct_cost, total_cost) > 0) AS cpm,
-              percentile_cont(0.5) WITHIN GROUP (ORDER BY design_fee / scale_m2) FILTER (WHERE design_fee > 0) AS fpm
-         FROM competitions WHERE dup_of IS NULL AND scale_m2 >= 30`,
-    ),
+    scaleRefAll(),
   ]);
   // 사무소별로 모은다: 이름은 가장 자주 쓴 표기
   const firmMap = new Map<string, { key: string; names: Map<string, number>; sido: string | null; win: number; prize: number; winSame: number; prizeSame: number }>();
@@ -181,7 +176,6 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
   const firms = [...firmMap.values()]
     .map(({ names, ...e }) => ({ ...e, name: [...names.entries()].sort((a, b) => b[1] - a[1])[0][0] }))
     .sort((a, b) => b.win + b.prize - (a.win + a.prize) || b.win - a.win || a.name.localeCompare(b.name));
-  const num = (v: string | null | undefined) => (v == null ? null : Number(v));
   if (!rows.length) return null;
   const top = rows[0];
   const orgs = [...new Set(rows.map((r) => r.j_org).filter((x): x is string => Boolean(x)))];
@@ -207,7 +201,7 @@ export async function jurorDetail(judgeNo: string): Promise<JurorDetail | null> 
     winners: wins.filter((w) => w.win > 0).map((w) => ({ company: w.company, n: w.win })).sort(byN),
     prizes: wins.filter((w) => w.prize > 0).map((w) => ({ company: w.company, n: w.prize })).sort(byN),
     firms,
-    scaleRef: { area: num(ref[0]?.area), costPerM2: num(ref[0]?.cpm), feePerM2: num(ref[0]?.fpm) },
+    scaleRef: ref,
     rows: rows.map((r) => {
       const it = withUrl(r);
       return {

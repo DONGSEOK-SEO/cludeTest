@@ -207,6 +207,20 @@ type DetailRow = Omit<CompetitionItem, "url"> & {
   jurors: { judge_no: string; name: string; reserve: boolean }[];
 };
 
+/** 전체 공모의 규모 중앙값(연면적, ㎡당 공사비·설계비): 심사위원·건축가 상세 그래프의 참고선. 세움터 공사비는 total_cost에만 있다. */
+export async function scaleRefAll(): Promise<{ area: number | null; costPerM2: number | null; feePerM2: number | null }> {
+  const r = (
+    await q<{ area: string | null; cpm: string | null; fpm: string | null }>(
+      `SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY scale_m2) AS area,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY coalesce(construct_cost, total_cost) / scale_m2) FILTER (WHERE coalesce(construct_cost, total_cost) > 0) AS cpm,
+              percentile_cont(0.5) WITHIN GROUP (ORDER BY design_fee / scale_m2) FILTER (WHERE design_fee > 0) AS fpm
+         FROM competitions WHERE dup_of IS NULL AND scale_m2 >= 30`,
+    ).catch(() => [])
+  )[0];
+  const num = (v: string | null | undefined) => (v == null ? null : Number(v));
+  return { area: num(r?.area), costPerM2: num(r?.cpm), feePerM2: num(r?.fpm) };
+}
+
 export async function architectDetail(akey: string): Promise<ArchitectDetail | null> {
   if (!ARCH_KEY.test(akey)) return null;
   await ensureOffices();
@@ -214,7 +228,7 @@ export async function architectDetail(akey: string): Promise<ArchitectDetail | n
     `WITH f AS (${FIRMS}),
      mine AS (SELECT DISTINCT ON (cid) * FROM f WHERE akey = $1 ORDER BY cid, is_winner DESC, rank_sn)
      SELECT c.id::text AS id, c.source, c.pbp_no, c.cycl, c.title, c.org_name, c.notice_at, to_char(c.review_date, 'YYYY-MM-DD') AS review_date,
-            c.status, ${PHASE_SQL} AS phase, c.has_result, c.link_url, c.sido, c.method, c.arch_act, c.usage, c.scale_m2, c.design_fee,
+            c.status, ${PHASE_SQL} AS phase, c.has_result, c.link_url, c.sido, c.method, c.arch_act, c.usage, c.scale_m2, coalesce(c.construct_cost, c.total_cost) AS construct_cost, c.design_fee,
             m.award, m.is_winner, m.designer, m.name AS firm_name,
             (SELECT coalesce(json_agg(json_build_object('rank_sn', w.rank_sn, 'award', w.award, 'company', w.company) ORDER BY w.rank_sn), '[]')
                FROM competition_winners w WHERE w.competition_id = c.id) AS prizes,
@@ -226,7 +240,7 @@ export async function architectDetail(akey: string): Promise<ArchitectDetail | n
   );
   if (!rows.length) return null;
   const judgeNos = [...new Set(rows.flatMap((r) => r.jurors.map((j) => j.judge_no)))];
-  const [jc, linked, officeRows] = await Promise.all([
+  const [jc, linked, officeRows, scaleRef] = await Promise.all([
     judgeNos.length
       ? q<{ judge_no: string; appoint: number; reserve: number; org: string | null }>(
           `SELECT j.judge_no, count(*) FILTER (WHERE NOT j.reserve)::int AS appoint, count(*) FILTER (WHERE j.reserve)::int AS reserve,
@@ -245,6 +259,7 @@ export async function architectDetail(akey: string): Promise<ArchitectDetail | n
       [akey],
     ),
     q<OfficeRow & { stale: boolean }>(`SELECT o.*, o.checked_at::text AS checked_at, ${STALE_SQL} AS stale FROM architect_offices o WHERE o.akey = $1`, [akey]),
+    scaleRefAll(),
   ]);
   const names = counts(rows.map((r) => r.firm_name)).map((c) => c.key);
   const designers = [...new Set(rows.map((r) => r.designer).filter((d): d is string => Boolean(d)))];
@@ -294,6 +309,7 @@ export async function architectDetail(akey: string): Promise<ArchitectDetail | n
     linkedJurors: linked,
     jurorLinks: [...jl.values()].filter((j) => j.n > 0).sort((a, b) => b.n - a.n || b.win - a.win || a.name.localeCompare(b.name)).slice(0, 100),
     coFirms: [...co.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)).slice(0, 100),
+    scaleRef,
     rows: rows.map((r) => {
       const it = withUrl(r);
       return {
@@ -310,6 +326,7 @@ export async function architectDetail(akey: string): Promise<ArchitectDetail | n
         arch_act: it.arch_act,
         usage: it.usage,
         scale_m2: it.scale_m2,
+        construct_cost: it.construct_cost,
         design_fee: it.design_fee,
         url: it.url,
         award: r.award,
