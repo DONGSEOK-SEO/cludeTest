@@ -16,7 +16,7 @@ const like = (v: string) => `%${v.replace(/[%_\\]/g, "\\$&")}%`;
 const NAME_KEY_SQL = (col: string) =>
   `lower(regexp_replace(regexp_replace(${col}, '\\(주\\)|㈜|주식회사|\\(유\\)|유한회사|\\(합\\)|합자회사|\\(사\\)|\\(재\\)', '', 'g'), '[^0-9A-Za-z가-힣]', '', 'g'))`;
 /** 당선·입상 업체를 사무소 하나씩 펼친 줄 */
-const FIRMS = `
+export const FIRMS = `
   SELECT w.competition_id AS cid, w.rank_sn, w.award, w.is_winner, w.designer, btrim(x.nm) AS name, ${NAME_KEY_SQL("x.nm")} AS akey
     FROM competition_winners w
     JOIN competitions c ON c.id = w.competition_id AND c.dup_of IS NULL
@@ -26,7 +26,7 @@ const JUNK = new Set(["null", "없음", "해당없음"]);
 export const ARCH_KEY = /^[0-9a-z가-힣]{2,80}$/;
 
 let ready: Promise<unknown> | null = null;
-function ensureOffices() {
+export function ensureOffices() {
   ready ??= q(`
     CREATE TABLE IF NOT EXISTS architect_offices (
       akey        TEXT PRIMARY KEY,       -- 이름을 맞춘 값(architects.ts NAME_KEY_SQL)
