@@ -4,7 +4,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { q } from "../lib/server/db";
-import { docText, extractJurors, pdfText } from "../lib/server/competitions/docs";
+import { extractJurors, fileText } from "../lib/server/competitions/docs";
 import { download } from "../lib/server/competitions/jobs";
 
 async function main() {
@@ -27,7 +27,7 @@ async function main() {
       try {
         const buf = await download(f.url);
         if (!buf) err = "받기 실패";
-        else text = /\.pdf$/i.test(f.name) || buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(buf) : docText(f.name, buf);
+        else text = await fileText(f.name, buf);
         if (buf && text == null) err = `읽을 수 없는 형식(${f.name.split(".").pop()})`;
       } catch (e) {
         err = (e as Error).message;

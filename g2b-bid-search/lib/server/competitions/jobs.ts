@@ -8,7 +8,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { archActFromText } from "./archAct";
 import { fillArchitectOffices } from "./architects";
-import { docText, extractInfo, extractJurors, orgsForNames, pdfText, type DocInfo, type DocJuror } from "./docs";
+import { extractInfo, extractJurors, fileText, orgsForNames, type DocInfo, type DocJuror } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
@@ -351,10 +351,10 @@ async function collectG2bDocs(deadline: number) {
     // pdf도 읽는다(명단이 공모지침서 pdf에만 있는 공모가 있음, 2026-12-10 영광군 군서면). 같은 문서의 hwp가 있으면 pdf는 건너뛴다
     const base = (n: string) => n.replace(/\.(hwpx?|pdf)$/i, "").replace(/\s+/g, "");
     const hwpBases = new Set(r.files.filter((f) => /\.hwpx?$/i.test(f.name)).map((f) => base(f.name)));
-    const cands = r.files
-      .filter((f) => /\.(hwpx?|pdf)$/i.test(f.name) && /공고|지침|심사|명단/.test(f.name))
-      .filter((f) => !/\.pdf$/i.test(f.name) || !hwpBases.has(base(f.name)))
-      .sort((a, b) => rank(a.name) - rank(b.name));
+    // zip 묶음·xlsx 명단도 읽는다(2026-12-14). 이름에 공고·지침이 없는 첨부뿐이면 읽을 수 있는 첨부를 모두 본다
+    const readable = r.files.filter((f) => /\.(hwpx?|pdf|zip|xlsx)$/i.test(f.name)).filter((f) => !/\.pdf$/i.test(f.name) || !hwpBases.has(base(f.name)));
+    const named = readable.filter((f) => /공고|지침|심사|명단/.test(f.name) || /\.zip$/i.test(f.name));
+    const cands = (named.length ? named : readable).sort((a, b) => rank(a.name) - rank(b.name));
     let jurors: ReturnType<typeof extractJurors> = [];
     const info: DocInfo = {};
     for (const f of cands.slice(0, 5)) {
@@ -362,7 +362,7 @@ async function collectG2bDocs(deadline: number) {
       try {
         downloads++;
         const buf = await download(f.url);
-        const text = !buf ? null : /\.pdf$/i.test(f.name) || buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(buf) : docText(f.name, buf);
+        const text = !buf ? null : await fileText(f.name, buf);
         if (!text) continue;
         if (!jurors.length && !r.has_jurors) jurors = extractJurors(text);
         // 먼저 읽은 파일(공고문)의 값이 우선
@@ -625,7 +625,7 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
         try {
           const buf = await download(f.url);
           if (!buf) continue;
-          if (merge(/\.pdf$/i.test(f.name) ? await pdfText(buf) : docText(f.name, buf))) fromG2b++;
+          if (merge(await fileText(f.name, buf))) fromG2b++;
         } catch (e) {
           errors.push(`${r.id} 나라장터 ${f.name}: ${(e as Error).message}`);
         }
@@ -641,7 +641,7 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
       try {
         const got = await client.file(f.url);
         if (!got) continue;
-        merge(got.buf.subarray(0, 4).toString() === "%PDF" ? await pdfText(got.buf) : docText(got.name, got.buf));
+        merge(await fileText(got.name, got.buf));
         const no = got.name.match(G2B_NO)?.[0];
         if (no && !triedG2b && !found.every((j) => j.org)) {
           triedG2b = true;

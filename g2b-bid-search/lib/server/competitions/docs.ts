@@ -26,7 +26,11 @@ export function unzip(buf: Buffer): Map<string, Buffer> {
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
     const local = buf.readUInt32LE(p + 42);
-    const name = buf.subarray(p + 46, p + 46 + nameLen).toString("utf8");
+    // 이름: utf8 표시(bit 11)가 없으면 윈도우 압축(CP949)일 수 있다
+    const rawName = buf.subarray(p + 46, p + 46 + nameLen);
+    const utf8 = (buf.readUInt16LE(p + 8) & 0x800) !== 0 || !/[\x80-\xff]/.test(rawName.toString("latin1"));
+    let name = rawName.toString("utf8");
+    if (!utf8 && name.includes("\uFFFD")) name = new TextDecoder("euc-kr").decode(rawName);
     const lNameLen = buf.readUInt16LE(local + 26);
     const lExtraLen = buf.readUInt16LE(local + 28);
     const start = local + 30 + lNameLen + lExtraLen;
@@ -244,11 +248,65 @@ export async function pdfText(buf: Buffer, maxPages = 60): Promise<string> {
   }
 }
 
-/** 파일 이름으로 형식을 골라 글자를 뽑는다. pdf 등은 null */
+/** 파일 이름으로 형식을 골라 글자를 뽑는다. pdf 등은 null. zip 묶음(hwpx가 아닌 zip)은 fileText로 */
 export function docText(name: string, buf: Buffer): string | null {
   if (/\.hwpx$/i.test(name) || (buf[0] === 0x50 && buf[1] === 0x4b)) return hwpxText(buf);
   if (/\.hwp$/i.test(name) || buf.readUInt32LE(0) === 0xe011cfd0) return hwpText(buf);
   return null;
+}
+
+const isZip = (buf: Buffer) => buf.length > 4 && buf[0] === 0x50 && buf[1] === 0x4b;
+const isPdf = (buf: Buffer) => buf.subarray(0, 4).toString() === "%PDF";
+
+/** xlsx 글자(공유 문자열 + 시트 칸). 행은 줄바꿈, 칸은 " | " */
+export function xlsxText(files: Map<string, Buffer>): string {
+  const shared = [...(files.get("xl/sharedStrings.xml")?.toString("utf8") ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
+    decodeXml([...m[1].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((t) => t[1]).join("")),
+  );
+  const sheets = [...files.keys()].filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k)).sort();
+  const out: string[] = [];
+  for (const k of sheets) {
+    for (const row of files.get(k)!.toString("utf8").matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+      const cells: string[] = [];
+      for (const c of row[1].matchAll(/<c([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const v = c[2]?.match(/<v>([^<]*)<\/v>/)?.[1];
+        const inline = c[2]?.match(/<t[^>]*>([^<]*)<\/t>/)?.[1];
+        const text = /t="s"/.test(c[1]) && v != null ? shared[Number(v)] : inline != null ? decodeXml(inline) : v != null ? decodeXml(v) : "";
+        if (text?.trim()) cells.push(text.trim());
+      }
+      if (cells.length) out.push(cells.join(" | "));
+    }
+  }
+  return out.join("\n");
+}
+
+/**
+ * 첨부 하나의 글자: pdf·hwp·hwpx·xlsx, 그리고 그것들을 묶은 zip(한 단계, 명단이 zip 속 지침서에만 있는 공모가 있음, 2026-12-14).
+ * 읽을 수 없는 형식은 null
+ */
+export async function fileText(name: string, buf: Buffer, depth = 0): Promise<string | null> {
+  if (/\.pdf$/i.test(name) || isPdf(buf)) return pdfText(buf);
+  if (!isZip(buf)) return docText(name, buf);
+  const files = unzip(buf);
+  if ([...files.keys()].some((k) => /^Contents\/section\d+\.xml$/i.test(k))) return hwpxText(buf);
+  if (files.has("xl/sharedStrings.xml") || [...files.keys()].some((k) => /^xl\/worksheets\//.test(k))) return xlsxText(files);
+  if (depth > 0) return null;
+  // 묶음: 공고문·지침서·명단 순으로 앞에 두고, 읽히는 것만 이어 붙인다
+  const rank = (n: string) => (/명단|심사/.test(n) ? 0 : /공고/.test(n) ? 1 : /지침/.test(n) ? 2 : 3);
+  const entries = [...files.entries()]
+    .filter(([k, v]) => v.length && /\.(hwpx?|pdf|xlsx|zip)$/i.test(k))
+    .sort((a, b) => rank(a[0]) - rank(b[0]))
+    .slice(0, 8);
+  const texts: string[] = [];
+  for (const [k, v] of entries) {
+    try {
+      const t = await fileText(k, v, depth + 1);
+      if (t) texts.push(t);
+    } catch {
+      /* 깨진 파일 하나는 건너뛴다 */
+    }
+  }
+  return texts.length ? texts.join("\n") : null;
 }
 
 /* ---------------- 심사위원 명단 읽기 ---------------- */
