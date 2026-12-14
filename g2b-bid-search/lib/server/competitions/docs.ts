@@ -321,13 +321,13 @@ const SURNAMES = new Set(
   "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉사부가복태목형피두감음빈동온호범좌팽승간상갈시".split(""),
 );
 const NOT_NAME = new Set(
-  "구분 성명 소속 비고 분야 연번 순번 예비 위원 위원장 내용 일정 기타 소계 합계 직위 직책 교수 대표 소장 건축사 기술사 공무원 성별 구조 조경 계획 도시 설비 전기 토목 소방 기계 실내 전문 전문가 건축계획 건축설계 시공 주소 연락처 이름 성함 공개 명단 심사 심사위원 기술 운영 간사 발주처 발주기관 민간 내부 외부 학계 업계 공공 부교수 정교수 조교수 대학원 이사 원장 회장 실장 부장 과장 팀장 국장 차장 주무관 사무관 서기관 상임 비상임 당연직 위촉직 금지 제출 접수 신청 결과 발표 전원 과반 결원 대체 순서 가나다 위촉 확정 구성 해당 기피 회피 제척 평가 투표 공모 공모안 참가 응모".split(" "),
+  "구분 성명 소속 비고 분야 연번 순번 예비 위원 위원장 내용 일정 기타 소계 합계 직위 직책 교수 대표 소장 건축사 기술사 공무원 성별 구조 조경 계획 도시 설비 전기 토목 소방 기계 실내 전문 전문가 건축계획 건축설계 시공 주소 연락처 이름 성함 공개 명단 심사 심사위원 기술 운영 간사 발주처 발주기관 민간 내부 외부 학계 업계 공공 부교수 정교수 조교수 대학원 이사 원장 회장 실장 부장 과장 팀장 국장 차장 주무관 사무관 서기관 상임 비상임 당연직 위촉직 금지 제출 접수 신청 결과 발표 전원 과반 결원 대체 순서 가나다 위촉 확정 구성 해당 기피 회피 제척 평가 투표 공모 공모안 참가 응모 개요 지하 지상 내역 사업명".split(" "),
 );
 const ORG_RE = /대학|건축|사무소|청$|시$|도$|군$|구청|공사$|공단|연구|ENG|엔지니어링|㈜|\(주\)|\(유\)|\(사\)|학과|학부|센터|협회|재단|디자인|주식회사|청사|위원회|국$|과$|부$|원$|소$|처$|실$/;
 const STOP_RE = /기술\s*검토\s*위원|기술\s*위원|운영\s*위원|간사|\[별표|별표\s*\d|평가\s*(?:주안|항목|분야|기준)|심사\s*(?:기준|항목)|붙임\s*\d|배\s*점|감점|공통\s*사항|세부\s*사항/;
 const REGION = new Set("서울 부산 대구 인천 광주 대전 울산 세종 경기 강원 충북 충남 전북 전남 경북 경남 제주 경상 전라 충청 전남광주".split(" "));
 /** 이름이 아닌 낱말 꼴: 직위, 학교 줄임(○○대), 표 머리·평가 낱말 */
-const NOT_NAME_RE = /(?:실장|과장|팀장|국장|부장|원장|처장|교수|사항|기준|항목|분야|위반|심사|검토|상한|비중|배점|감점|방법|구성|대)$|및/;
+const NOT_NAME_RE = /(?:실장|과장|팀장|국장|부장|원장|처장|교수|사항|기준|항목|분야|위반|심사|검토|상한|비중|배점|감점|방법|구성|개요|면적|위치|지구|높이|대)$|및/;
 /** 이름 칸 바로 옆의 직위 칸(hwp는 한 줄씩): 소속이 아니다 */
 const TITLE_RE = /^(?:(?:겸임|명예|초빙|특임)?(?:정|부|조)?교수|건축사|기술사|구조기술사|대표(?:이사|건축사)?|소장|이사|원장|실장|본부장|센터장|책임연구원|연구위원|공무원|주무관|사무관|서기관|과장|팀장|국장)$/;
 
@@ -371,6 +371,14 @@ function nameOf(cell: string, strict = true): string | null {
   if (strict && !SURNAMES.has(n[0])) return null;
   return n;
 }
+/**
+ * 이름인데 끝 글자가 기관·낱말 꼴이라 nameOf가 버리는 3글자 이름("김민국"·"김기준"). "성명" 머리가 있는 표에서
+ * 바로 옆(다음 칸·다음 줄)이 소속일 때만 이름으로 받는다
+ */
+function looseName(cell: string | undefined): string | null {
+  const n = (cell ?? "").trim();
+  return /^[가-힣]{3}$/.test(n) && SURNAMES.has(n[0]) && !NOT_NAME.has(n) && !REGION.has(n) && !FIELD_RE.test(n) && !TITLE_RE.test(n) ? n : null;
+}
 export const orgOf = (cell: string | undefined) => {
   const c = (cell ?? "").trim();
   // "위원", "심사위원장" 같은 역할 칸은 소속이 아니다
@@ -400,7 +408,7 @@ function scan(lines: string[], from: number): DocJuror[] {
       continue;
     }
     // 명단 표 칸 안의 메모("※위원장은 위원 중 호선으로 선출")는 안내문이 아니다: 바로 뒤 3줄 안에 이름이 또 나오면 계속 읽는다
-    const noteInTable = /^※/.test(line) && lines.slice(i + 1, i + 4).some((l) => nameOf(l.trim(), true));
+    const noteInTable = /^※/.test(line) && lines.slice(i + 1, i + 4).some((l) => nameOf(l.trim(), true) || /^[\s【\[□■○◦●▣(<]*예비\s*(?:심사)?\s*위원\s*명단/.test(l));
     // 명단 뒤의 안내문("※ … 변경 선정", "4) 설계공모 참가자는 …")에서 멈춘다
     if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line) || (/^\d+\)\s+\S/.test(line) && line.length > 25) || (/^※/.test(line) && !noteInTable))) break;
     if (noteInTable) continue;
@@ -426,15 +434,20 @@ function scan(lines: string[], from: number): DocJuror[] {
     if (cells.length >= 2) {
       // 이름 같은 칸이 여럿이면("심사방법 | 3 | 전북대학교 | 교수 | 김윤상", "든해구조 | 기술사 | 오숙경") 흔한 성씨로 시작하는 칸
       const ks = cells.map((c, j) => (nameOf(c, strict) ? j : -1)).filter((j) => j >= 0);
-      const k = ks.find((j) => nameOf(cells[j], true)) ?? ks[0] ?? -1;
+      let k = ks.find((j) => nameOf(cells[j], true)) ?? ks[0] ?? -1;
+      let loose: string | null = null;
+      if (k < 0 && header) {
+        k = cells.findIndex((c, j) => looseName(c) && cells.some((o, m) => m !== j && orgOf(o)));
+        loose = k >= 0 ? looseName(cells[k]) : null;
+      }
       if (k < 0) continue;
       const org = cells.map((c, j) => (j === k ? null : orgOf(c))).find(Boolean) ?? null;
-      out.push({ name: nameOf(cells[k], strict)!, org, reserve: reserveMode || cells.some((c) => /예비/.test(c)) });
+      out.push({ name: loose ?? nameOf(cells[k], strict)!, org, reserve: reserveMode || cells.some((c) => /예비/.test(c)) });
       tableRows = true;
     } else {
       // 한 줄에 칸이 여럿인 표(pdf·hwpx)에서 이미 이름을 읽었으면, 칸 하나짜리 줄은 표 밖의 글(줄바꿈된 안내문)이다
       if (tableRows) continue;
-      const n = nameOf(line, strict);
+      const n = nameOf(line, strict) ?? (header && orgAfter === true && orgOf(lines[i + 1]) ? looseName(line) : null);
       if (!n) continue;
       // "든해구조 / 기술사 / 오숙경": 직위 칸 다음에 이름이 오면 이 줄은 (짧은) 소속 칸이다
       if (orgAfter === false && TITLE_RE.test((lines[i + 1] ?? "").trim().replace(/\s+/g, "")) && nameOf((lines[i + 2] ?? "").trim(), strict)) continue;
@@ -483,7 +496,7 @@ export function extractJurors(text: string): DocJuror[] {
   for (let i = 0; i < lines.length; i++) {
     // 명단 제목: "심사위원 명단", "□ 심사위원 …", 또는 바로 아래(3줄 안)에 "성명" 머리가 있는 "3) 심사위원 선정 및 공개" 같은 줄
     if (!/심사\s*위원/.test(lines[i])) continue;
-    const headerBelow = lines.slice(i + 1, i + 4).some((l) => /(?:^|\|)\s*(?:성\s*명|성\s*함|이\s*름)\s*(?:\||$)/.test(l));
+    const headerBelow = lines.slice(i + 1, i + 7).some((l) => /(?:^|\|)\s*(?:성\s*명|성\s*함|이\s*름)\s*(?:\||$)/.test(l));
     if (!/명단|□|■|◦|○/.test(lines[i]) && !headerBelow) continue;
     const got = scan(lines, i);
     const uniq = [...new Map(got.map((j) => [j.name, j])).values()];
