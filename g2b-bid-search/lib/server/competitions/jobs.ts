@@ -13,7 +13,7 @@ import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates
 import { regionOf } from "../../region";
 import { q } from "../db";
 import { callAll, callPage, str, num as g2bNum } from "../g2b";
-import { EAIS_TABS, EaisClient, eaisFileUrl, type EaisItem } from "./eais";
+import { EAIS_TABS, EaisClient, eaisDetail, eaisFileUrl, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
@@ -558,7 +558,78 @@ async function collectEais() {
       [won.map((i) => idOf.get(i.seq)), won.map((i) => i.winner!.award ?? "당선작"), won.map((i) => i.winner!.company)],
     );
   }
+  await applyEaisDetail(eaisIds);
   return { listed: perTab, total: all.length, jurorRows: jc.length, winners: won.length, calls: client.calls };
+}
+
+/**
+ * 세움터 공고 상세(eais_detail)를 명단·입상작에 입힌다. 세움터 목록을 다시 넣은 뒤와 상세를 받은 뒤에 부른다.
+ *  - 심사위원 소속·직위: 세움터에 기관이 직접 등록한 값이라 공고문 pdf에서 읽은 값보다 앞선다
+ *  - 2등 이하 입상작: 순서대로 rank_sn 2, 3 … (당선작이 목록에 없으면 1로)
+ */
+export async function applyEaisDetail(ids: string[]) {
+  if (!ids.length) return;
+  await q(
+    `UPDATE competition_jurors j SET org = COALESCE(x.org, j.org), position = COALESCE(x.pos, j.position)
+       FROM competitions c, jsonb_to_recordset(c.eais_detail->'jurors') AS x(name text, org text, pos text)
+      WHERE c.id = ANY($1::bigint[]) AND c.source = 'eais' AND c.eais_detail IS NOT NULL
+        AND j.competition_id = c.id AND replace(j.name, ' ', '') = replace(x.name, ' ', '')`,
+    [ids],
+  );
+  await q(
+    `INSERT INTO competition_winners (competition_id, rank_sn, award, company, is_winner, description)
+     SELECT c.id, CASE WHEN p.e->>'award' LIKE '당선%' THEN 1 ELSE 1 + p.k::int END, p.e->>'award', p.e->>'company', p.e->>'award' LIKE '당선%', p.e->>'work'
+       FROM competitions c, jsonb_array_elements(c.eais_detail->'prizes') WITH ORDINALITY AS p(e, k)
+      WHERE c.id = ANY($1::bigint[]) AND c.source = 'eais' AND c.eais_detail IS NOT NULL
+     ON CONFLICT (competition_id, rank_sn) DO NOTHING`,
+    [ids],
+  );
+}
+
+/**
+ * 세움터 공고 상세(심사위원 소속, 2등 이하 입상작)를 받는다. 공고마다 요청 2번.
+ * 처음 보는 공고부터(최근 공고 먼저), 진행중·결과 전 공고는 3일마다 다시 본다. 남은 시간만큼, 못 한 것은 다음 실행에서.
+ */
+export async function collectEaisDetail(deadline: number, limit = 2000) {
+  const rows = await q<{ id: string; pbp_no: string }>(
+    `SELECT c.id, c.pbp_no FROM competitions c
+      WHERE c.source = 'eais'
+        AND (c.eais_detail_at IS NULL OR (c.eais_detail_at < now() - interval '3 days'
+             AND (c.status = 'ongoing' OR NOT EXISTS (SELECT 1 FROM competition_winners w WHERE w.competition_id = c.id))
+             AND c.notice_date > current_date - 400))
+      ORDER BY (c.eais_detail_at IS NULL) DESC, c.notice_date DESC NULLS LAST, c.id DESC LIMIT $1`,
+    [limit],
+  );
+  if (!rows.length) return { checked: 0, queued: 0 };
+  const client = new EaisClient();
+  await client.open();
+  let checked = 0;
+  let prizeRows = 0;
+  let withPrize = 0;
+  let orgs = 0;
+  const errors: string[] = [];
+  const done: string[] = [];
+  // 세움터에 부담을 주지 않게 한 번에 4건씩
+  for (let k = 0; k < rows.length && Date.now() < deadline; k += 4) {
+    await Promise.all(
+      rows.slice(k, k + 4).map(async (r) => {
+        try {
+          const d = await eaisDetail(client, r.pbp_no);
+          const extra = d.prizes.filter((p) => !p.award.startsWith("당선")).length;
+          prizeRows += extra;
+          if (extra) withPrize++;
+          orgs += d.jurors.filter((j) => j.org).length;
+          await q(`UPDATE competitions SET eais_detail = $2::jsonb, eais_detail_at = now() WHERE id = $1`, [r.id, JSON.stringify(d)]);
+          done.push(r.id);
+          checked++;
+        } catch (e) {
+          errors.push(`${r.id}: ${(e as Error).message}`);
+        }
+      }),
+    );
+  }
+  await applyEaisDetail(done);
+  return { checked, withPrize, prizeRows, orgs, queued: rows.length, calls: client.calls, ...(errors.length ? { errors: errors.slice(0, 5), errorCount: errors.length } : {}) };
 }
 
 /** 세움터 명단(이름만)에 첨부 pdf에서 읽어 둔 소속·예비 여부를 입힌다. 세움터 목록을 다시 넣은 뒤와 pdf를 읽은 뒤에 부른다 */
@@ -610,6 +681,9 @@ export async function collectEaisDocs(deadline: number, limit = 300) {
               ORDER BY g.cycl DESC LIMIT 1) AS g2b_files
        FROM competitions c JOIN competition_jurors j ON j.competition_id = c.id
       WHERE c.source = 'eais' AND c.dup_of IS NULL AND c.files IS NOT NULL
+        -- 세움터 상세에서 소속을 이미 받은 공모는 pdf를 읽지 않는다(공사비·대지면적은 아직 공고문에서만)
+        AND NOT (EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.eais_detail->'jurors', '[]')) e WHERE e->>'org' IS NOT NULL)
+                 AND (c.construct_cost IS NOT NULL OR c.docs_at IS NOT NULL))
         AND (c.docs_at IS NULL OR (
              NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(c.doc_jurors, '[]')) e WHERE e->>'org' IS NOT NULL)
              -- 진행중은 3일마다, 소속 읽기 규칙을 넓히기(학교 줄임·LH, 2026-12-11) 전에 읽고 못 찾은 공모는 한 번 더
@@ -1019,6 +1093,7 @@ export async function runCollect({
   skipSeoul = false,
   purgePlus = false, // 스코어러 플러스에서 모았던 공모를 지운다(대표 지시 2026-12-10: 약관 위험으로 수집 중단·삭제)
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
+  eaisDetailMs = 60_000, // 세움터 공고 상세(심사위원 소속·2등 이하 입상작)에 쓸 시간. 0이면 건너뜀
   architectsMs = 30_000, // 대한건축사협회에서 사무소 주소 찾기에 쓸 시간. 0이면 건너뜀
 } = {}) {
   const started = Date.now();
@@ -1176,6 +1251,13 @@ export async function runCollect({
   } catch (e) {
     ok = false;
     summary.dedup = { error: (e as Error).message };
+  }
+  // 세움터 공고 상세(심사위원 소속·2등 이하 입상작). 정해진 시간만큼, 못 한 것은 다음 실행에서
+  try {
+    summary.eaisDetail = eaisDetailMs > 0 ? await collectEaisDetail(Math.min(Date.now() + eaisDetailMs, started + budgetMs - 10_000)) : { skipped: "요청" };
+  } catch (e) {
+    ok = false;
+    summary.eaisDetail = { error: (e as Error).message };
   }
   // 세움터 심사위원 소속(첨부 pdf). 정해진 시간만큼, 못 한 것은 다음 실행에서
   try {

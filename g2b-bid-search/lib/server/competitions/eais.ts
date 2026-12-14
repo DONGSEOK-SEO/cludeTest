@@ -3,7 +3,8 @@
 // 공개 API가 없어 화면이 부르는 목록 요청(POST /awp/AWPAIA01R02, JSON)을 그대로 보낸다.
 // - 화면이 붙이는 머리글 UntClsfCd: 1000 이 없으면 400으로 막힌다
 // - currentPage=0, countPerPage=N 이면 처음 N건을 한 번에 준다(진행상태 4가지를 한 번씩, 하루 4회 호출)
-// - 목록에 공고 정보·일정·심사위원 이름·당선 업체가 다 들어 있어 상세는 부르지 않는다
+// - 목록에 공고 정보·일정·심사위원 이름·당선 업체가 들어 있다. 2등 이하 입상작과 심사위원 소속은 목록에 없어
+//   공고 상세 화면이 부르는 요청(R04 심사위원, R05 참가·입상작)을 공고마다 따로 부른다(detail, 2026-12-14)
 // 담당자 이름·아이디는 받지 않는다.
 import "server-only";
 
@@ -274,6 +275,20 @@ export class EaisClient {
     return buf.length > 20_000_000 ? null : { name, buf };
   }
 
+  /** 상세 화면이 부르는 요청(JSON) */
+  async post(path: string, body: unknown): Promise<unknown> {
+    const text = await this.request(`${BASE}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/plain, */*", UntClsfCd: "1000", Origin: BASE, Referer: PAGE },
+      body: JSON.stringify(body),
+    });
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error(`세움터 상세 응답이 JSON이 아닙니다(${path})`);
+    }
+  }
+
   /** 화면을 한 번 열어 세션 쿠키를 받는다(없어도 되지만 화면과 같은 순서로 부른다) */
   async open() {
     await this.request(PAGE);
@@ -328,6 +343,29 @@ export class EaisClient {
     if (!Array.isArray(d.dataList)) throw new Error(`세움터 목록이 없습니다(${stat}): ${d.caisMessage?.resultMessage ?? "응답 형식이 바뀜"}`);
     return d.dataList;
   }
+}
+
+/** 공고 상세의 심사위원(소속·직위)과 입상작(당선작·입상작, 사무소 이름). 참가자 대표 이름은 받지 않는다 */
+export interface EaisDetail {
+  jurors: { name: string; org: string | null; pos: string | null }[];
+  prizes: { award: string; company: string; work: string | null }[];
+}
+
+export async function eaisDetail(client: EaisClient, seq: string): Promise<EaisDetail> {
+  const [jd, pd] = await Promise.all([client.post("/awp/AWPAIA01R04", { pssrpPblancSeqno: seq }), client.post("/awp/AWPAIA01R05", { pssrpPblancSeqno: seq })]);
+  const jl = (jd as { dataList?: Record<string, unknown>[] }).dataList ?? [];
+  const pl = (pd as { dataMap?: { pssrpPartcptnList?: Record<string, unknown>[] } }).dataMap?.pssrpPartcptnList ?? [];
+  const v = (x: unknown) => {
+    const t = s(x).replace(/\s+/g, " ").trim();
+    return t && t !== "null" ? t : null;
+  };
+  return {
+    jurors: jl.map((r) => ({ name: v(r.pssrpJudgeNm) ?? "", org: v(r.pssrpJudgeBelngNm), pos: v(r.pssrpJudgePosNm) })).filter((j) => j.name),
+    // '기타'는 입상하지 못한 참가작(공개 동의한 작품)이라 뺀다
+    prizes: pl
+      .map((r) => ({ award: v(r.pssrpPartinWnpzNm) ?? "", company: v(r.pssrpPartinOfficeNm) ?? "", work: v(r.pssrpPartinPrdctNm) }))
+      .filter((p) => p.company && /당선|입상|우수|가작|장려|등/.test(p.award)),
+  };
 }
 
 /** 첨부 파일 내려받기 주소(GET, 로그인 없이 받힘. 2026-12-09 확인) */

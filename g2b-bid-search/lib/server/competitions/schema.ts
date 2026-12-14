@@ -47,6 +47,9 @@ export async function ensureSchema() {
   // 세움터: 첨부 pdf에서 읽은 심사위원 소속·예비 [{name, org, reserve}]. 세움터 목록을 다시 넣을 때마다 명단을 새로 쓰므로 여기 따로 둔다
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS doc_jurors JSONB`);
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS docs_at TIMESTAMPTZ`); // 첨부를 읽은 시각
+  // 세움터 공고 상세: {jurors:[{name, org, pos}], prizes:[{award, company, work}]} (심사위원 소속·2등 이하 입상작, 2026-12-14)
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS eais_detail JSONB`);
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS eais_detail_at TIMESTAMPTZ`);
   // 그 밖의 공고 정보 {regStart, regWay, submitWay, qualify, siteArea} (세움터 목록·공고문에서 읽음, 2026-12-14)
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS extra JSONB`);
   await q(`CREATE INDEX IF NOT EXISTS competitions_notice ON competitions (notice_date DESC)`);
