@@ -142,7 +142,7 @@ export default function JurorApp({ authEnabled, judgeNo }: { authEnabled: boolea
         </section>
 
         <section className="panel" id="relation">
-          <details className="fold">
+          <details className="fold" open>
           <summary>
             <h3 style={{ margin: 0, display: "inline" }}>&apos;{j.name}&apos; 심사위원의 관계 데이터</h3>
           </summary>
