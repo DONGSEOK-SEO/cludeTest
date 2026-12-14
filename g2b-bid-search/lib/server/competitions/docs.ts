@@ -400,7 +400,7 @@ function scan(lines: string[], from: number): DocJuror[] {
       continue;
     }
     // 명단 표 칸 안의 메모("※위원장은 위원 중 호선으로 선출")는 안내문이 아니다: 바로 뒤 3줄 안에 이름이 또 나오면 계속 읽는다
-    const noteInTable = /^※/.test(line) && lines.slice(i + 1, i + 4).some((l) => nameOf(l.trim(), !header));
+    const noteInTable = /^※/.test(line) && lines.slice(i + 1, i + 4).some((l) => nameOf(l.trim(), true));
     // 명단 뒤의 안내문("※ … 변경 선정", "4) 설계공모 참가자는 …")에서 멈춘다
     if (i > from && out.length && (STOP_RE.test(line) || /^[다라마바사아자차카타파하]\.\s/.test(line) || /^\d+\.\s+\S/.test(line) || (/^\d+\)\s+\S/.test(line) && line.length > 25) || (/^※/.test(line) && !noteInTable))) break;
     if (noteInTable) continue;
