@@ -67,12 +67,14 @@ export async function listJurors(f: JurorQuery): Promise<JurorListResult> {
               count(*) FILTER (WHERE NOT reserve AND notice_date > ${TODAY} - interval '1 month')::int AS m1
          FROM base GROUP BY judge_no),
      l AS (SELECT DISTINCT ON (judge_no) * FROM base ORDER BY judge_no, notice_date DESC NULLS LAST, cid DESC),
+     -- 카테고리: 최근 공모에 주용도가 없으면 주용도가 있는 가장 최근 공모의 것(2026-12-15)
+     u AS (SELECT DISTINCT ON (judge_no) judge_no, usage FROM base WHERE usage IS NOT NULL ORDER BY judge_no, notice_date DESC NULLS LAST, cid DESC),
      o AS (SELECT DISTINCT ON (judge_no) judge_no, org FROM base WHERE org IS NOT NULL ORDER BY judge_no, notice_date DESC NULLS LAST, cid DESC)
      SELECT a.judge_no, l.name, o.org, a.appoint, a.reserve, a.m12, a.m6, a.m3, a.m1,
             l.cid::text AS last_id, l.title AS last_title, l.notice_at AS last_notice, l.review_date AS last_review, l.phase AS last_phase,
-            l.status AS last_status, l.sido AS last_sido, l.method AS last_method, l.arch_act AS last_act, l.usage AS last_usage,
+            l.status AS last_status, l.sido AS last_sido, l.method AS last_method, l.arch_act AS last_act, coalesce(l.usage, u.usage) AS last_usage,
             count(*) OVER () AS total
-       FROM a JOIN l USING (judge_no) LEFT JOIN o USING (judge_no)
+       FROM a JOIN l USING (judge_no) LEFT JOIN o USING (judge_no) LEFT JOIN u USING (judge_no)
        ${filter}
       ORDER BY ${ORDER[f.sort]}
       LIMIT ${PAGE_SIZE} OFFSET ${(f.page - 1) * PAGE_SIZE}`,
