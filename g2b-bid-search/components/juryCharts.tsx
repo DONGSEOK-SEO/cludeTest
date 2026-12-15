@@ -334,3 +334,204 @@ export function CoJurorGraph({ name, co }: { name: string; co: JurorDetail["coJu
     />
   );
 }
+
+/* ---------------- 설계공모 상세: 심사위원 지표 평균값 분석 ---------------- */
+
+export type MetricJuror = { no: string; name: string; pct: (number | null)[]; raw: string[] };
+export type MetricGroup = { label: string; mine: number | null; mineRaw?: string; other: number | null; hasMine: boolean };
+
+const PINK = "#f2a7a7";
+const RED = "#e5484d";
+const INK = "#3a3d42";
+const GRAYS = ["#d9dde3", "#e1e4e9", "#d3d8de", "#e6e9ed", "#dde1e6", "#d6dbe1", "#e3e6ea", "#dadee4", "#e8eaee"];
+
+/**
+ * 지표마다 위원별 회색 막대(전체 심사위원 중 백분위), 본 공모 분홍 막대(같은 분포에서의 위치),
+ * 빨간 꺾은선 = 이 공모 위원 평균, 검은 꺾은선 = 다른 공모 위원 평균.
+ */
+export function JuryMetricChart({ groups, jurors }: { groups: MetricGroup[]; jurors: MetricJuror[] }) {
+  const [tip, setTip] = useState<{ x: number; y: number; lines: string[] } | null>(null);
+  const W = 960, H = 300, L = 48, R = 12, T = 14, B = 34;
+  const gw = (W - L - R) / groups.length;
+  const slots = jurors.length + 1;
+  const bw = Math.max(4, Math.min(14, (gw * 0.62) / slots));
+  const y = (p: number) => T + (1 - p) * (H - T - B);
+  const cx = (g: number) => L + gw * g + gw / 2;
+  const avg = (g: number) => {
+    const v = jurors.map((j) => j.pct[g]).filter((x): x is number => x != null);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  };
+  const line = (vals: (number | null)[]) =>
+    vals
+      .map((v, g) => (v == null ? null : `${cx(g).toFixed(1)},${y(v).toFixed(1)}`))
+      .reduce<string[][]>((acc, pt) => {
+        if (pt == null) acc.push([]);
+        else acc[acc.length - 1].push(pt);
+        return acc;
+      }, [[]])
+      .filter((seg) => seg.length > 1)
+      .map((seg) => `M${seg.join("L")}`)
+      .join("");
+  const mineAvg = groups.map((_, g) => avg(g));
+  const others = groups.map((g) => g.other);
+  const pct = (v: number | null) => (v == null ? "-" : `${Math.round(v * 100)}%`);
+  const show = (e: React.MouseEvent, lines: string[]) => {
+    const box = (e.currentTarget as SVGElement).ownerSVGElement!.getBoundingClientRect();
+    setTip({ x: e.clientX - box.left, y: e.clientY - box.top, lines });
+  };
+  return (
+    <div className="mchart" style={{ position: "relative" }}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="심사위원 지표 평균값 분석" onMouseLeave={() => setTip(null)}>
+        {[0, 0.2, 0.4, 0.6, 0.8, 1].map((p) => (
+          <g key={p}>
+            <line x1={L} x2={W - R} y1={y(p)} y2={y(p)} stroke="#eceef1" />
+            <text x={L - 8} y={y(p) + 4} textAnchor="end" fontSize="11" fill="var(--muted, #6b7280)">
+              {p * 100}%
+            </text>
+          </g>
+        ))}
+        {groups.map((g, gi) => {
+          const x0 = cx(gi) - (slots * (bw + 2)) / 2;
+          return (
+            <g key={g.label}>
+              {jurors.map((j, k) => {
+                const v = j.pct[gi];
+                if (v == null) return null;
+                return (
+                  <rect key={j.no} x={x0 + k * (bw + 2)} y={y(v)} width={bw} height={Math.max(1, y(0) - y(v))} rx={2} fill={GRAYS[k % GRAYS.length]}
+                    onMouseMove={(e) => show(e, [`${j.name} · ${g.label}`, `백분위 ${pct(v)}`, j.raw[gi]].filter(Boolean))} />
+                );
+              })}
+              {g.hasMine && g.mine != null && (
+                <rect x={x0 + jurors.length * (bw + 2)} y={y(g.mine)} width={bw} height={Math.max(1, y(0) - y(g.mine))} rx={2} fill={PINK}
+                  onMouseMove={(e) => show(e, [`본 공모 · ${g.label}`, `백분위 ${pct(g.mine)}`, g.mineRaw ?? ""].filter(Boolean))} />
+              )}
+              <text x={cx(gi)} y={H - 12} textAnchor="middle" fontSize="12" fill="currentColor">
+                {g.label}
+              </text>
+            </g>
+          );
+        })}
+        <line x1={L} x2={W - R} y1={y(0)} y2={y(0)} stroke="#c9ced6" />
+        <path d={line(others)} fill="none" stroke={INK} strokeWidth={2.5} strokeLinejoin="round" />
+        <path d={line(mineAvg)} fill="none" stroke={RED} strokeWidth={2.5} strokeLinejoin="round" />
+        {groups.map((g, gi) => (
+          <g key={`hit${gi}`}>
+            {mineAvg[gi] != null && (
+              <circle cx={cx(gi)} cy={y(mineAvg[gi]!)} r={8} fill="transparent" onMouseMove={(e) => show(e, [`위촉된 위원 평균 · ${g.label}`, `백분위 ${pct(mineAvg[gi])}`])} />
+            )}
+            {others[gi] != null && (
+              <circle cx={cx(gi)} cy={y(others[gi]!)} r={8} fill="transparent" onMouseMove={(e) => show(e, [`타 공모 위원 평균 · ${g.label}`, `백분위 ${pct(others[gi])}`])} />
+            )}
+          </g>
+        ))}
+      </svg>
+      {tip && (
+        <div className="ctip" style={{ left: Math.min(tip.x + 12, 760), top: tip.y + 12 }}>
+          {tip.lines.map((l, i) => (
+            <div key={i} className={i ? "small" : undefined}>
+              {l}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="clegend">
+        {jurors.map((j, k) => (
+          <span key={j.no}>
+            <i style={{ background: GRAYS[k % GRAYS.length] }} />
+            {j.name}
+          </span>
+        ))}
+        <span>
+          <i style={{ background: PINK }} />본 공모전
+        </span>
+        <span>
+          <i className="ln" style={{ background: RED }} />위촉된 위원 평균
+        </span>
+        <span>
+          <i className="ln" style={{ background: INK }} />타 공모 위원 평균
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 설계공모 상세: 심사위원별 동일 권역·분야 위촉 비율(가로 누적 막대) ---------------- */
+
+export type ShareRow = { no: string; label: string; same: number; total: number };
+
+const niceMax = (v: number) => {
+  const step = v <= 20 ? 5 : v <= 60 ? 10 : v <= 150 ? 20 : 50;
+  return Math.max(step, Math.ceil(v / step) * step);
+};
+
+export function ShareBars({ title, rows, sameLabel, otherLabel, empty }: { title: string; rows: ShareRow[]; sameLabel: string | null; otherLabel: string; empty: string }) {
+  const max = niceMax(Math.max(1, ...rows.map((r) => r.total)));
+  const step = max <= 20 ? 5 : max <= 60 ? 10 : max <= 150 ? 20 : 50;
+  const ticks = Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step);
+  const W = 460, L = 128, R = 14, rowH = 22, T = 6;
+  const H = T + rows.length * rowH + 40;
+  const x = (v: number) => L + (v / max) * (W - L - R);
+  return (
+    <div>
+      <h4 className="small">{title}</h4>
+      {!sameLabel ? (
+        <div className="small muted">{empty}</div>
+      ) : (
+        <>
+          <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={title}>
+            {ticks.map((t) => (
+              <g key={t}>
+                <line x1={x(t)} x2={x(t)} y1={T} y2={T + rows.length * rowH} stroke="#eceef1" />
+                <text x={x(t)} y={T + rows.length * rowH + 14} textAnchor="middle" fontSize="10" fill="var(--muted, #6b7280)">
+                  {t}
+                </text>
+              </g>
+            ))}
+            <text x={(L + W - R) / 2} y={H - 6} textAnchor="middle" fontSize="11" fontWeight={600} fill="currentColor">
+              위촉 횟수
+            </text>
+            {rows.map((r, i) => {
+              const yy = T + i * rowH + 3;
+              const h = rowH - 8;
+              const ws = x(r.same) - x(0);
+              const wo = x(r.total) - x(r.same);
+              return (
+                <g key={r.no}>
+                  <a href={jurorHref(r.no)}>
+                    <text x={4} y={yy + h - 3} fontSize="11" fill="currentColor" textDecoration="underline">
+                      {r.label.length > 14 ? `${r.label.slice(0, 13)}…` : r.label}
+                    </text>
+                  </a>
+                  <title>{`${r.label}: ${sameLabel} ${r.same}회 / 전체 ${r.total}회`}</title>
+                  {r.same > 0 && <rect x={x(0)} y={yy} width={Math.max(2, ws - 1)} height={h} fill={RED} />}
+                  {r.total > r.same && <rect x={x(r.same) + (r.same > 0 ? 1 : 0)} y={yy} width={Math.max(1, wo - (r.same > 0 ? 1 : 0))} height={h} fill="#e3e6ea" />}
+                  {r.same > 0 && ws >= 14 && (
+                    <text x={x(0) + 4} y={yy + h - 3} fontSize="10" fontWeight={700} fill="#fff">
+                      {r.same}
+                    </text>
+                  )}
+                  {r.total - r.same > 0 && wo >= 18 && (
+                    <text x={x(r.same) + 5} y={yy + h - 3} fontSize="10" fill="#555b63">
+                      {r.total - r.same}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+          <div className="clegend">
+            <span>
+              <i style={{ background: RED }} />
+              {sameLabel}
+            </span>
+            <span>
+              <i style={{ background: "#e3e6ea" }} />
+              {otherLabel}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

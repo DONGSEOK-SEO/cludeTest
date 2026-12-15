@@ -1,16 +1,40 @@
 // 설계공모 상세 페이지의 분석 자료(스코어러 공모 상세의 '심사위원 분석'·'공모 분석'처럼). DB에서만 읽는다.
 import "server-only";
-import type { CompetitionInsight, InsightGroup, InsightJuror, InsightRecent } from "../../competition-types";
+import type { CompetitionInsight, InsightGroup, InsightJuror, InsightRecent, PctKey } from "../../competition-types";
 import { q } from "../db";
 import { nameKey } from "./kira";
 import { PHASE_SQL } from "./query";
 
 const num = (v: unknown) => (v == null ? null : Number(v));
 const RECENT_COLS = `c.id::text AS id, c.title, c.org_name, c.notice_at, c.status, ${PHASE_SQL} AS phase, c.usage, c.sido`;
+const PCT_KEYS: PctKey[] = ["appoint", "sido", "focus", "scale", "site", "fee", "cost"];
+const SITE_SQL = `(CASE WHEN c.extra->>'siteArea' ~ '^[0-9.]+$' THEN (c.extra->>'siteArea')::numeric END)`;
+const COST_SQL = `(CASE WHEN coalesce(c.construct_cost, c.total_cost) BETWEEN 1e7 AND 1e13 THEN coalesce(c.construct_cost, c.total_cost) END)`;
+const FEE_SQL = `(CASE WHEN c.design_fee BETWEEN 1e6 AND 1e12 THEN c.design_fee END)`;
+/** 전체 심사위원의 지표(위촉횟수·지역 수·분야 집중도·평균 연면적·대지면적·설계비·공사비)와 지표별 백분위(0~1, 값 없는 위원은 빼고) */
+const RANKED_SQL = `
+  per AS (
+    SELECT j.judge_no, count(*) FILTER (WHERE NOT j.reserve) AS appoint, count(DISTINCT c.sido) AS sido,
+           avg(CASE WHEN c.scale_m2 BETWEEN 10 AND 2e6 THEN c.scale_m2 END) AS scale, avg(${SITE_SQL}) AS site,
+           avg(${FEE_SQL}) AS fee, avg(${COST_SQL}) AS cost
+      FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id AND c.dup_of IS NULL GROUP BY j.judge_no),
+  foc AS (
+    SELECT judge_no, max(n)::float / sum(n) AS focus FROM (
+      SELECT j.judge_no, c.usage, count(*) AS n FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id AND c.dup_of IS NULL
+       WHERE c.usage IS NOT NULL GROUP BY 1, 2) u GROUP BY judge_no HAVING sum(n) >= 2),
+  pv AS (SELECT p.*, f.focus FROM per p LEFT JOIN foc f USING (judge_no)),
+  ranked AS (
+    SELECT judge_no,
+      ${["appoint", "sido", "focus", "scale", "site", "fee", "cost"]
+        .map((k) => `CASE WHEN ${k} IS NOT NULL THEN percent_rank() OVER (PARTITION BY ${k} IS NULL ORDER BY ${k}) END AS p_${k}`)
+        .join(",\n      ")}
+      FROM pv)`;
 const JUNK = new Set(["null", "-", "없음", "해당없음"]);
 /** 준비 기간(공고일→제출 마감, 일). 날짜가 이상한 값(0일 미만·1년 넘음)은 뺀다 */
 const PREP_SQL = `(CASE WHEN c.notice_date IS NOT NULL AND c.submit_end ~ '^\\d{4}-\\d{2}-\\d{2}'
   AND left(c.submit_end, 10)::date - c.notice_date BETWEEN 1 AND 365 THEN left(c.submit_end, 10)::date - c.notice_date END)`;
+
+const pick = (r: Record<string, unknown>) => Object.fromEntries(PCT_KEYS.map((k) => [k, num(r[`p_${k}`])])) as Record<PctKey, number | null>;
 
 export async function competitionInsight(id: string): Promise<CompetitionInsight | null> {
   if (!/^\d{1,18}$/.test(id)) return null;
@@ -25,7 +49,7 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
   if (!me) return null;
 
   const base = `c.dup_of IS NULL AND c.id <> $1`;
-  const [jurors, jurorAvg, orgCount, orgRecent, groups, quarters, recentUsage, recentSido, winners] = await Promise.all([
+  const [jurors, jurorAvg, orgCount, orgRecent, groups, quarters, recentUsage, recentSido, winners, pctRows, pctOther, pctMine] = await Promise.all([
     q<Record<keyof InsightJuror, unknown>>(
       `WITH h AS (
          SELECT j.judge_no, x.reserve, xc.sido, xc.usage, xc.scale_m2, xc.design_fee, xc.construct_cost
@@ -81,6 +105,27 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
       ? q<InsightRecent>(`SELECT ${RECENT_COLS} FROM competitions c WHERE ${base} AND c.sido = $2 ORDER BY c.notice_date DESC NULLS LAST, c.id DESC LIMIT 5`, [id, me.sido])
       : [],
     q<{ rank_sn: number; company: string | null }>(`SELECT rank_sn, company FROM competition_winners WHERE competition_id = $1 ORDER BY rank_sn`, [id]),
+    q<Record<string, unknown>>(
+      `WITH ${RANKED_SQL} SELECT r.*, pv.site AS site_avg FROM ranked r JOIN pv USING (judge_no)
+        WHERE r.judge_no IN (SELECT judge_no FROM competition_jurors WHERE competition_id = $1)`,
+      [id],
+    ),
+    q<Record<string, unknown>>(
+      `WITH ${RANKED_SQL} SELECT ${PCT_KEYS.map((k) => `avg(r.p_${k}) AS p_${k}`).join(", ")}
+         FROM competition_jurors j JOIN ranked r USING (judge_no) JOIN competitions c ON c.id = j.competition_id AND c.dup_of IS NULL
+        WHERE NOT j.reserve AND j.competition_id <> $1`,
+      [id],
+    ),
+    q<Record<string, unknown>>(
+      `WITH ${RANKED_SQL.replace(/,\s*ranked AS[\s\S]*$/, "")},
+         me AS (SELECT CASE WHEN c.scale_m2 BETWEEN 10 AND 2e6 THEN c.scale_m2 END AS scale, ${SITE_SQL} AS site, ${FEE_SQL} AS fee, ${COST_SQL} AS cost
+                  FROM competitions c WHERE c.id = $1)
+       SELECT ${["scale", "site", "fee", "cost"]
+         .map((k) => `CASE WHEN me.${k} IS NOT NULL THEN (SELECT count(*) FILTER (WHERE pv.${k} < me.${k})::float / nullif(count(pv.${k}), 0) FROM pv) END AS p_${k}`)
+         .join(", ")}
+         FROM me`,
+      [id],
+    ),
   ]);
 
   const LABEL = { all: "전체 공모", method: `${me.method ?? ""} 공모`, usage: `${me.usage ?? ""} 분야` } as const;
@@ -103,6 +148,12 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
       avg_cost: num(r.avg_cost),
     })),
     jurorAvg: { appoint: num(jurorAvg[0]?.appoint), sido_count: num(jurorAvg[0]?.sido_count) },
+    pct: {
+      jurors: pctRows.map((r) => ({ judge_no: String(r.judge_no), ...pick(r) })),
+      other: pick(pctOther[0] ?? {}),
+      mine: pick(pctMine[0] ?? {}),
+      site: Object.fromEntries(pctRows.map((r) => [String(r.judge_no), num(r.site_avg)])),
+    },
     winners: winners.map((w) => ({
       rank_sn: w.rank_sn,
       firms: (w.company ?? "")

@@ -311,7 +311,7 @@ async function collectG2bApi(days: number, deadline = Infinity, until?: string) 
     await upsertG2b([...found.values()].filter((it) => !before.has(it.no)));
     reached = w.from;
   }
-  // reached: 여기까지(공고일) 받았음. 끊겼으면 다음 호출에 g2bUntil 을 이 날 하루 전으로
+  // reached: 여기까지(공고일) 받았음. 끊겼으면 다음 호출에 g2bUntil 을 이 날(YYYYMMDD) 하루 전으로
   return { found: found.size, calls, from: addDays(today, -days), to: today, reached, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
 }
 
@@ -1118,7 +1118,7 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   retryG2bNoJurors = false, // 명단 못 찾은 나라장터 공모만 첨부를 다시 읽기(pdf 읽기 추가 뒤 2026-12-10)
-  g2bUntil = "", // 나라장터 공고·당선작을 이 날(YYYY-MM-DD)부터 거꾸로 받기(지난 해 채우기용). 비우면 오늘부터
+  g2bUntil = "", // 나라장터 공고·당선작을 이 날(YYYYMMDD)부터 거꾸로 받기(지난 해 채우기용). 비우면 오늘부터
   g2bWinnerDays = 21, // 나라장터 당선작(낙찰정보 API)을 찾을 기간(개찰일 기준, 일). 0이면 건너뜀
   rereadG2bIds = [] as number[], // 이 나라장터 공모들만 명단을 지우고 첨부를 다시 읽기(읽기 규칙을 고친 뒤 잘못 읽힌 공모)
   skipSeoul = false,

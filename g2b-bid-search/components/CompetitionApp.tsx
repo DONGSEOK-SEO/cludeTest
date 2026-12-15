@@ -14,9 +14,16 @@ import {
 } from "@/lib/competition-types";
 import { errorText, getJson, shortWon, won } from "./format";
 import { JuryShell, architectHref, jurorHref, phaseText, roleOf } from "./juryParts";
+import { JuryMetricChart, ShareBars, type MetricGroup, type MetricJuror } from "./juryCharts";
 
 const num = (v: string | number | null | undefined) => (v == null || v === "" ? null : Number(v));
 const day10 = (v: string | null | undefined) => (v ? v.slice(0, 10) : "");
+/** "제주특별자치도" → "제주", "경상북도" → "경북" (그래프 이름표용) */
+const sidoShort = (v: string | null) => {
+  if (!v) return "-";
+  const m: Record<string, string> = { 충청북도: "충북", 충청남도: "충남", 전라북도: "전북", 전북특별자치도: "전북", 전라남도: "전남", 경상북도: "경북", 경상남도: "경남" };
+  return m[v] ?? v.replace(/특별자치시|특별자치도|특별시|광역시|도$/, "");
+};
 const m2 = (v: number | null) => (v == null ? "-" : `${Math.round(v).toLocaleString("ko-KR")}㎡`);
 const fullWon = (v: number | null) => (v ? `${shortWon(v).replace(" 원", "").replace("원", "")} 원 (${won(Math.round(v))}원)` : null);
 const pctOf = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
@@ -33,16 +40,6 @@ function Bar({ value, max, color = "var(--brand)", label }: { value: number | nu
   return (
     <span className="cbar" title={label}>
       <span style={{ width: `${w}%`, background: color }} />
-    </span>
-  );
-}
-
-/** 두 칸으로 나눈 막대(같은 권역/분야 vs 기타) */
-function Split({ a, total, labelA }: { a: number; total: number; labelA: string }) {
-  const p = pctOf(a, total);
-  return (
-    <span className="csplit" title={`${labelA} ${a}회 / 전체 ${total}회`}>
-      <span style={{ width: `${p}%` }} />
     </span>
   );
 }
@@ -407,6 +404,33 @@ function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsigh
   const sameSido = rows.filter((r) => it.sido && r.s.main_sido === it.sido).length;
   const sidoCounts = countBy(rows.map((r) => r.s.main_sido ?? "미확인"));
   const roleCounts = countBy(rows.map((r) => roleOf(r.j.org) ?? "미확인"));
+  const allRows = d.jurors
+    .map((j) => ({ j, s: ins.jurors.find((x) => x.judge_no === j.judge_no) }))
+    .filter((r): r is { j: CompetitionDetail["jurors"][number]; s: InsightJuror } => Boolean(r.s));
+  const KEYS = ["appoint", "sido", "focus", "scale", "site", "fee", "cost"] as const;
+  const LABELS = ["위촉횟수", "지역다양성", "분야집중도", "평균 연면적", "평균 대지면적", "평균 설계비", "평균 공사비"];
+  const siteMine = num(d.extra?.siteArea ?? null);
+  const mineRaw = [null, null, null, m2(num(it.scale_m2)), m2(siteMine), num(it.design_fee) ? shortWon(num(it.design_fee)!) : "-", num(it.construct_cost) ? shortWon(num(it.construct_cost)!) : "-"];
+  const chartGroups: MetricGroup[] = KEYS.map((k, g) => ({
+    label: LABELS[g],
+    other: ins.pct.other[k],
+    mine: ins.pct.mine[k] ?? null,
+    mineRaw: mineRaw[g] ?? undefined,
+    hasMine: g >= 3,
+  }));
+  const chartJurors: MetricJuror[] = rows.map((r) => {
+    const p = ins.pct.jurors.find((x) => x.judge_no === r.j.judge_no);
+    const raws = [
+      `${r.s.appoint}회 위촉`,
+      `${r.s.sido_count}개 시도`,
+      r.s.total ? `최다 분야 ${r.s.top_usage_n}/${r.s.total}회` : "",
+      `평균 ${m2(r.s.avg_scale)}`,
+      `평균 ${m2(ins.pct.site[r.j.judge_no] ?? null)}`,
+      r.s.avg_fee ? `평균 ${shortWon(r.s.avg_fee)}` : "",
+      r.s.avg_cost ? `평균 ${shortWon(r.s.avg_cost)}` : "",
+    ];
+    return { no: r.j.judge_no, name: r.j.name, pct: KEYS.map((k) => p?.[k] ?? null), raw: raws };
+  });
 
   return (
     <section className="panel" id="jury">
@@ -435,88 +459,30 @@ function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsigh
         </div>
       </div>
 
-      <h4 className="small">심사위원 지표 비교</h4>
-      <div className="table-wrap">
-        <table className="data compact cmetrics">
-          <thead>
-            <tr>
-              <th>지표</th>
-              {rows.map((r) => (
-                <th key={r.j.judge_no}>{r.j.name}</th>
-              ))}
-              <th>위촉 위원 평균</th>
-              <th>본 공모 / 전체 평균</th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.map((m) => {
-              const vals = rows.map((r) => m.f(r.s));
-              const a = avg(m.f);
-              const ref = m.mine ?? m.other ?? null;
-              const max = Math.max(0, ...vals.filter((x): x is number => x != null), a ?? 0, ref ?? 0);
-              return (
-                <tr key={m.k} className="main">
-                  <td className="nowrap">{m.k}</td>
-                  {vals.map((v, i) => (
-                    <td key={rows[i].j.judge_no}>
-                      <Bar value={v} max={max} color="#9aa7b8" />
-                      <span className="small">{m.fmt(v)}</span>
-                    </td>
-                  ))}
-                  <td>
-                    <Bar value={a} max={max} color="#e5484d" />
-                    <span className="small">{m.fmt(a)}</span>
-                  </td>
-                  <td>
-                    {ref != null ? (
-                      <>
-                        <Bar value={ref} max={max} color={m.mine != null ? "#f78fb3" : "#1f2329"} />
-                        <span className="small">
-                          {m.fmt(ref)} {m.mine != null ? "(본 공모)" : "(전체)"}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="small muted">-</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <h4 className="small">심사위원 지표 평균값 분석</h4>
+      <div className="small muted">
+        회색 막대는 심사위원별 위촉 공모 지표가 전체 심사위원 가운데 어디쯤인지(백분위), 분홍 막대는 본 공모의 규모·비용을 같은 기준으로 환산한 값입니다.
+        빨간 꺾은선은 본 공모 위원들의 평균, 검은 꺾은선은 다른 공모에 위촉된 위원들의 평균입니다.
+      </div>
+      <JuryMetricChart groups={chartGroups} jurors={chartJurors} />
+      <div className="share2">
+        <ShareBars
+          title="심사위원별 동일 권역 위촉 비율"
+          sameLabel={it.sido ? sidoShort(it.sido) : null}
+          otherLabel="기타 권역"
+          empty="공모 지역이 확인되지 않아 비교할 수 없습니다."
+          rows={allRows.map((r) => ({ no: r.j.judge_no, label: `${r.j.name} (${r.j.reserve ? "예비" : sidoShort(r.s.main_sido)})`, same: r.s.same_sido, total: r.s.total }))}
+        />
+        <ShareBars
+          title="심사위원별 동일 분야 위촉 비율"
+          sameLabel={it.usage}
+          otherLabel="기타 분야"
+          empty="주용도가 확인되지 않아 비교할 수 없습니다."
+          rows={allRows.map((r) => ({ no: r.j.judge_no, label: r.j.reserve ? `${r.j.name} (예비)` : r.j.name, same: r.s.same_usage, total: r.s.total }))}
+        />
       </div>
 
       <div className="cgrid">
-        <div>
-          <h4 className="small">심사위원별 동일 권역 위촉 비율 {it.sido && <span className="muted">({it.sido})</span>}</h4>
-          <ul className="clist">
-            {rows.map((r) => (
-              <li key={r.j.judge_no}>
-                <span className="nowrap">
-                  {r.j.name} <span className="muted small">({r.s.main_sido ?? "-"})</span>
-                </span>
-                <Split a={r.s.same_sido} total={r.s.total} labelA={it.sido ?? ""} />
-                <span className="num small">
-                  {r.s.same_sido}/{r.s.total}회
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div>
-          <h4 className="small">심사위원별 동일 분야 위촉 비율 {it.usage && <span className="muted">({it.usage})</span>}</h4>
-          <ul className="clist">
-            {rows.map((r) => (
-              <li key={r.j.judge_no}>
-                <span className="nowrap">{r.j.name}</span>
-                <Split a={r.s.same_usage} total={r.s.total} labelA={it.usage ?? ""} />
-                <span className="num small">
-                  {r.s.same_usage}/{r.s.total}회
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
         <div>
           <h4 className="small">심사위원 주 활동 지역 구성</h4>
           <Counts items={sidoCounts} total={rows.length} />
@@ -527,7 +493,7 @@ function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsigh
         </div>
       </div>
       <div className="small muted">
-        주 활동 지역은 그 위원이 가장 많이 위촉된 공모의 지역이고, 유형은 소속 이름으로 어림한 값입니다. 진한 칸이 같은 권역·분야 위촉입니다.
+        주 활동 지역은 그 위원이 가장 많이 위촉된 공모의 지역이고, 유형은 소속 이름으로 어림한 값입니다. 백분위·평균은 값이 있는 공모만으로 계산합니다(대지면적은 공고문에서 읽힌 공모만).
       </div>
     </section>
   );

@@ -288,6 +288,8 @@ export interface ArchitectDetail {
 /* ---------------- 설계공모 상세 페이지(스코어러 공모 상세처럼): 심사위원 분석 · 공모 분석 ---------------- */
 
 /** 이 공모 심사위원 한 명의 지표(이 DB의 공모 기준) */
+export type PctKey = "appoint" | "sido" | "focus" | "scale" | "site" | "fee" | "cost";
+
 export interface InsightJuror {
   judge_no: string;
   appoint: number; // 위촉(예비 제외)
@@ -322,6 +324,13 @@ export interface CompetitionInsight {
   org: { count: number; recent: InsightRecent[] }; // 같은 발주처 공모
   jurors: InsightJuror[];
   jurorAvg: { appoint: number | null; sido_count: number | null }; // 이 DB 전체 심사위원 평균(비교용)
+  /** 심사위원 지표 평균값 분석: 지표마다 전체 심사위원 중 백분위(0~1). 본 공모 값도 같은 분포에서의 위치 */
+  pct: {
+    jurors: ({ judge_no: string } & Record<PctKey, number | null>)[];
+    other: Record<PctKey, number | null>; // 다른 공모에 위촉된 위원들(위촉 1건마다)의 평균
+    mine: Partial<Record<PctKey, number | null>>; // 본 공모의 연면적·대지면적·설계비·공사비
+    site: Record<string, number | null>; // 심사위원별 위촉 공모 평균 대지면적(㎡)
+  };
   winners: { rank_sn: number; firms: { name: string; key: string }[] }[]; // 당선·입상 업체를 사무소별로 나눈 것(건축가 상세 연결용)
   prepDays: number | null; // 이 공모 준비 기간(공고일→제출 마감)
   groups: InsightGroup[]; // 전체 / 같은 공모방식 / 같은 주용도 (최근 3년)

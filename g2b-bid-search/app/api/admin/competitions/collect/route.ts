@@ -27,7 +27,7 @@ export async function POST(request: Request) {
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
     rereadG2bJurors: b.rereadG2bJurors === true, retryG2bNoJurors: b.retryG2bNoJurors === true,
     rereadG2bIds: Array.isArray(b.rereadG2bIds) ? b.rereadG2bIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50) : [], skipSeoul: b.skipSeoul === true, purgePlus: b.purgePlus === true,
-    g2bUntil: typeof b.g2bUntil === "string" && /^20\d{2}-\d{2}-\d{2}$/.test(b.g2bUntil) ? b.g2bUntil : "",
+    g2bUntil: typeof b.g2bUntil === "string" && /^20\d{2}-\d{2}-\d{2}$/.test(b.g2bUntil) ? b.g2bUntil.replaceAll("-", "") : "", // 안쪽 날짜 계산은 YYYYMMDD
     rereadSeoul: b.rereadSeoul === true,
     g2bWinnerDays: Number.isFinite(b.g2bWinnerDays) ? Math.min(365, Math.max(0, Math.floor(Number(b.g2bWinnerDays)))) : 21,
     eaisDocsMs: Number.isFinite(b.eaisDocsSec) ? Math.min(230, Math.max(0, Number(b.eaisDocsSec))) * 1000 : 50_000,
