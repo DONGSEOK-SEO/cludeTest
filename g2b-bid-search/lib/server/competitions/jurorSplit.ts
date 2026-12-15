@@ -10,7 +10,11 @@ import { createHash } from "node:crypto";
 import { q } from "../db";
 
 const PLACEHOLDER = new Set(["미지정", "미정", "미공개", "비공개", "추후공개", "-"]);
-const GENERIC = /^(건축사|교수|공무원|위원|전문가|민간|외부|내부|대표|소장|심사위원|심사위원장|예비|예비위원|해당없음|없음|기타)$/;
+const GENERIC = /^(건축사|교수|공무원|위원|전문가|민간|외부|내부|대표|소장|심사위원|심사위원장|예비|예비위원|해당없음|없음|기타|공공건축가|조달청|추후기입|추후공개|미정|건축계획|건축설계|건축|설계|계획|구조|조경|도시계획|공간환경|건축물또는공간환경)$/;
+/** 소속 칸에 사람이 아닌 값이 들어간 경우(표 머리·순번·분야·지역 이름만) */
+const JUNK = /^(순번|번호|□|○|※|-)|예비심사위원|심사위원$|추후|분야$|^(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|진주|창원|청주|전주|포항|구미|김해|목포|여수|순천)$/;
+/** 통합·이름이 바뀐 학교 */
+const ALIAS: Record<string, string> = { 경상대: "경상국립대", 경남과기대: "경상국립대", 경남과학기술대: "경상국립대", 경상굽립대: "경상국립대" };
 const isE = (no: string) => /^e[0-9a-f]{31}$/.test(no);
 const eNo = (key: string) => `e${createHash("md5").update(key).digest("hex").slice(1)}`;
 export const baseNo = (name: string) => eNo(`eais:${name}`);
@@ -18,6 +22,9 @@ export const baseNo = (name: string) => eNo(`eais:${name}`);
 /** 소속을 '같은 기관' 단위로 정리: 띄어쓰기·법인 표기·직위를 빼고, 대학은 'OO대', 관공서는 'OO시/도/군/구' */
 export function orgKey(org: string | null): string | null {
   if (!org) return null;
+  org = org.replace(/공공건축가\(([^)]*)\)/, "$1").replace(/\((?:예비)?심사[^)]*\)|\(조달청[^)]*\)|\(대구\)|\(서울\)/g, "");
+  const raw = org.replace(/\s+/g, "");
+  if (JUNK.test(raw) || /^(건축|설계|계획|구조|조경|도시)[가-힣]*[,·]/.test(raw)) return null;
   let s = org
     .toLowerCase()
     .replace(/\([^)]*\)|\[[^\]]*\]/g, (m) => (/주|유|사|재/.test(m) && m.length <= 4 ? "" : m))
@@ -25,7 +32,10 @@ export function orgKey(org: string | null): string | null {
     .replace(/㈜|주식회사|유한회사|사단법인|재단법인|\(주\)|\(유\)|\(사\)|\(재\)/g, "");
   s = s.replace(/(명예|겸임|객원|초빙|석좌|부|조)?교수$|대표(이사)?$|소장$|이사$|건축사$|팀장$|과장$|부장$|원장$|본부장$|실장$|센터장$|단장$|국장$|처장$|차장$|주무관$|사무관$|위원$/, "");
   const uni = s.match(/^(.*?)(?:대학교|대학원대학|대학)/) ?? s.match(/^(.{1,8}?)대(?=건축|공과|공대|학과|교수|도시|환경|미술|디자인|$)/);
-  if (uni && uni[1].length >= 1) s = `${uni[1].replace(/(국립|사립)/, "")}대`;
+  if (uni && uni[1].length >= 1) {
+    s = `${uni[1].replace(/(국립|사립)/, "").replace(/과학기술$/, "과기")}대`;
+    s = ALIAS[s] ?? s;
+  }
   else {
     const gov = s.match(/^(.{1,8}?(?:특별자치시|특별자치도|특별시|광역시|도|시|군|구))(?:청|교육청|의회)?(?=.*(?:과|국|실|청|단|원|센터|사업소|본부)|$)/);
     if (gov && /청|과$|국$|실$|단$|사업소|본부/.test(s)) s = gov[1] + (/교육청/.test(s) ? "교육청" : "");
@@ -91,6 +101,12 @@ function splitName(name: string, rows: Row[]): Map<Row, string> {
         groups[i].rows.push(...groups[j].rows);
         groups.splice(j, 1);
       }
+  // 한 번만 나온 소속 묶음은 오타·표 읽기 잘못이 많아 따로 사람으로 세지 않는다(소속 없는 줄처럼 처리)
+  for (let i = groups.length - 1; i >= 0; i--)
+    if (new Set(groups[i].rows.map((r) => r.cid)).size < 2) {
+      pending.push(...groups[i].rows);
+      groups.splice(i, 1);
+    }
   // 3) 번호: 앵커가 없으면 가장 큰 묶음이 원래 이름 번호, 나머지는 '이름|대표 소속'으로 새 번호
   groups.sort((a, b) => b.rows.length - a.rows.length || (a.keys[0] < b.keys[0] ? -1 : 1));
   const base = baseNo(name);
