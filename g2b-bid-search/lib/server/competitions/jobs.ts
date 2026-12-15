@@ -8,6 +8,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { archActFromText } from "./archAct";
 import { fillArchitectOffices } from "./architects";
+import { splitJurors } from "./jurorSplit";
 import { extractInfo, extractJurors, fileText, orgsForNames, usageFromTitle, type DocInfo, type DocJuror } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
@@ -1338,6 +1339,13 @@ export async function runCollect({
     summary.jurorsByOrg = await resolveJurorsByOrg();
   } catch (e) {
     summary.jurorsByOrg = { error: (e as Error).message };
+  }
+  // 동명이인 나누기(소속 기준). 새로 들어온 줄도 이름 번호로 붙으니 수집 때마다 다시 맞춘다(2026-12-15)
+  try {
+    const r = await splitJurors(true);
+    summary.jurorSplit = { jurors: r.jurorsAfter, namesSplit: r.namesSplit, applied: r.applied };
+  } catch (e) {
+    summary.jurorSplit = { error: (e as Error).message };
   }
   // 건축가 상세의 대표 건축사·주소(대한건축사협회). 수집 뒤 남는 시간(최대 30초)에 입상 많은 사무소부터
   try {
