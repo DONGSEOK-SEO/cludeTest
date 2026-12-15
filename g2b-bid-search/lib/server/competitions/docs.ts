@@ -284,7 +284,13 @@ export function xlsxText(files: Map<string, Buffer>): string {
  * 첨부 하나의 글자: pdf·hwp·hwpx·xlsx, 그리고 그것들을 묶은 zip(한 단계, 명단이 zip 속 지침서에만 있는 공모가 있음, 2026-12-14).
  * 읽을 수 없는 형식은 null
  */
+/** 첨부 글자. Postgres TEXT에 못 넣는 빈 글자(NUL) 등 제어 문자는 뺀다(2026-12-15 'invalid byte sequence 0x00'으로 백필이 멈춤) */
 export async function fileText(name: string, buf: Buffer, depth = 0): Promise<string | null> {
+  const t = await fileTextRaw(name, buf, depth);
+  return t == null ? null : t.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
+}
+
+async function fileTextRaw(name: string, buf: Buffer, depth = 0): Promise<string | null> {
   if (/\.pdf$/i.test(name) || isPdf(buf)) return pdfText(buf);
   if (!isZip(buf)) return docText(name, buf);
   const files = unzip(buf);
@@ -300,7 +306,7 @@ export async function fileText(name: string, buf: Buffer, depth = 0): Promise<st
   const texts: string[] = [];
   for (const [k, v] of entries) {
     try {
-      const t = await fileText(k, v, depth + 1);
+      const t = await fileTextRaw(k, v, depth + 1);
       if (t) texts.push(t);
     } catch {
       /* 깨진 파일 하나는 건너뛴다 */
