@@ -12,6 +12,10 @@ const JUNK = new Set(["null", "-", "없음", "해당없음"]);
 const PREP_SQL = `(CASE WHEN c.notice_date IS NOT NULL AND c.submit_end ~ '^\\d{4}-\\d{2}-\\d{2}'
   AND left(c.submit_end, 10)::date - c.notice_date BETWEEN 1 AND 365 THEN left(c.submit_end, 10)::date - c.notice_date END)`;
 
+/** 대지면적(공고문에서 읽어 extra.siteArea 에 둔 값, ㎡). 숫자가 아니면 뺀다 */
+const SITE_SQL = (t: string) => `(CASE WHEN ${t}.extra->>'siteArea' ~ '^\\d+(\\.\\d+)?$' THEN (${t}.extra->>'siteArea')::numeric END)`;
+const DIST_KEYS = ["appoint", "sido_count", "focus", "scale", "site", "fee", "cost"] as const;
+
 export async function competitionInsight(id: string): Promise<CompetitionInsight | null> {
   if (!/^\d{1,18}$/.test(id)) return null;
   const [me] = await q<{
@@ -25,10 +29,10 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
   if (!me) return null;
 
   const base = `c.dup_of IS NULL AND c.id <> $1`;
-  const [jurors, jurorAvg, orgCount, orgRecent, groups, quarters, recentUsage, recentSido, winners] = await Promise.all([
+  const [jurors, [dist], orgCount, orgRecent, groups, quarters, recentUsage, recentSido, winners] = await Promise.all([
     q<Record<keyof InsightJuror, unknown>>(
       `WITH h AS (
-         SELECT j.judge_no, x.reserve, xc.sido, xc.usage, xc.scale_m2, xc.design_fee, xc.construct_cost
+         SELECT j.judge_no, x.reserve, xc.sido, xc.usage, xc.scale_m2, xc.design_fee, xc.construct_cost, ${SITE_SQL("xc")} AS site
            FROM competition_jurors j
            JOIN competition_jurors x ON x.judge_no = j.judge_no
            JOIN competitions xc ON xc.id = x.competition_id AND xc.dup_of IS NULL
@@ -38,14 +42,23 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
               count(*) FILTER (WHERE sido = $2)::int AS same_sido, count(*) FILTER (WHERE usage = $3)::int AS same_usage,
               count(DISTINCT sido)::int AS sido_count, mode() WITHIN GROUP (ORDER BY sido) AS main_sido,
               (SELECT max(n) FROM (SELECT count(*) AS n FROM h h2 WHERE h2.judge_no = h.judge_no AND h2.usage IS NOT NULL GROUP BY h2.usage) u)::int AS top_usage_n,
-              avg(scale_m2) AS avg_scale, avg(design_fee) AS avg_fee, avg(construct_cost) AS avg_cost
+              avg(scale_m2) AS avg_scale, avg(site) AS avg_site, avg(design_fee) AS avg_fee, avg(construct_cost) AS avg_cost
          FROM h GROUP BY judge_no`,
       [id, me.sido, me.usage],
     ),
-    q<{ appoint: unknown; sido_count: unknown }>(
-      `SELECT avg(appoint) AS appoint, avg(sido_count) AS sido_count FROM (
-         SELECT j.judge_no, count(*) FILTER (WHERE NOT j.reserve) AS appoint, count(DISTINCT c.sido) AS sido_count
-           FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id AND c.dup_of IS NULL GROUP BY j.judge_no) t`,
+    // 전체 심사위원 지표 분포(평균 + 0~100% 5% 간격 백분위수): 그래프에서 위원·본 공모 값을 같은 기준(백분위)으로 바꾸는 데 쓴다
+    q<Record<string, unknown>>(
+      `WITH h AS (
+         SELECT j.judge_no, j.reserve, c.sido, c.usage, c.scale_m2, c.design_fee, c.construct_cost, ${SITE_SQL("c")} AS site
+           FROM competition_jurors j JOIN competitions c ON c.id = j.competition_id AND c.dup_of IS NULL),
+       u AS (SELECT judge_no, max(n) AS top FROM (SELECT judge_no, usage, count(*) AS n FROM h WHERE usage IS NOT NULL GROUP BY 1, 2) x GROUP BY 1),
+       p AS (
+         SELECT h.judge_no, count(*) FILTER (WHERE NOT h.reserve) AS appoint, count(DISTINCT h.sido) AS sido_count,
+                coalesce(max(u.top), 0) * 100.0 / count(*) AS focus,
+                avg(h.scale_m2) AS scale, avg(h.site) AS site, avg(h.design_fee) AS fee, avg(h.construct_cost) AS cost
+           FROM h LEFT JOIN u ON u.judge_no = h.judge_no GROUP BY h.judge_no)
+       SELECT ${DIST_KEYS.map((k) => `avg(${k}) AS a_${k}, percentile_cont(ARRAY(SELECT g / 100.0 FROM generate_series(0, 100, 5) g)) WITHIN GROUP (ORDER BY ${k}) AS q_${k}`).join(",\n              ")}
+         FROM p`,
     ),
     me.org_name ? q<{ n: number }>(`SELECT count(*)::int AS n FROM competitions c WHERE c.dup_of IS NULL AND c.org_name = $1`, [me.org_name]) : [],
     me.org_name
@@ -99,10 +112,20 @@ export async function competitionInsight(id: string): Promise<CompetitionInsight
       main_sido: (r.main_sido as string | null) ?? null,
       top_usage_n: Number(r.top_usage_n ?? 0),
       avg_scale: num(r.avg_scale),
+      avg_site: num(r.avg_site),
       avg_fee: num(r.avg_fee),
       avg_cost: num(r.avg_cost),
     })),
-    jurorAvg: { appoint: num(jurorAvg[0]?.appoint), sido_count: num(jurorAvg[0]?.sido_count) },
+    jurorAvg: { appoint: num(dist?.a_appoint), sido_count: num(dist?.a_sido_count) },
+    jurorDist: Object.fromEntries(
+      DIST_KEYS.map((k) => [
+        k,
+        {
+          avg: num(dist?.[`a_${k}`]),
+          q: Array.isArray(dist?.[`q_${k}`]) ? (dist[`q_${k}`] as unknown[]).map((v) => (v == null ? null : Number(v))).filter((v): v is number => v != null) : [],
+        },
+      ]),
+    ) as CompetitionInsight["jurorDist"],
     winners: winners.map((w) => ({
       rank_sn: w.rank_sn,
       firms: (w.company ?? "")

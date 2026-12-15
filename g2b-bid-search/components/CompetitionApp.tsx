@@ -37,16 +37,6 @@ function Bar({ value, max, color = "var(--brand)", label }: { value: number | nu
   );
 }
 
-/** 두 칸으로 나눈 막대(같은 권역/분야 vs 기타) */
-function Split({ a, total, labelA }: { a: number; total: number; labelA: string }) {
-  const p = pctOf(a, total);
-  return (
-    <span className="csplit" title={`${labelA} ${a}회 / 전체 ${total}회`}>
-      <span style={{ width: `${p}%` }} />
-    </span>
-  );
-}
-
 /** 분기별 막대(세로) */
 function Columns({ items, k, label }: { items: CompetitionInsight["quarters"]; k: "usage" | "sido"; label: string }) {
   const max = Math.max(1, ...items.map((x) => x[k]));
@@ -376,13 +366,233 @@ function Pair({ k, children }: { k: string; children: React.ReactNode }) {
   );
 }
 
+type JurorRow = { j: CompetitionDetail["jurors"][number]; s: InsightJuror };
+type DistKey = keyof CompetitionInsight["jurorDist"];
+
+const oneDec = (unit: string) => (v: number | null) => (v == null ? "-" : `${Math.round(v * 10) / 10}${unit}`);
+const wonFmt = (v: number | null) => (v ? shortWon(v) : "-");
+
+/** 심사위원 지표(그래프 순서). mine: 본 공모 값(규모·비용만 있음) */
+function jurorMetrics(d: CompetitionDetail) {
+  const it = d.item;
+  const list: { k: string; dist: DistKey; f: (s: InsightJuror) => number | null; mine: number | null; fmt: (v: number | null) => string }[] = [
+    { k: "위촉횟수", dist: "appoint", f: (s) => s.appoint, mine: null, fmt: oneDec("회") },
+    { k: "지역다양성", dist: "sido_count", f: (s) => s.sido_count, mine: null, fmt: oneDec("개 시도") },
+    { k: "분야집중도", dist: "focus", f: (s) => (s.total ? (s.top_usage_n / s.total) * 100 : null), mine: null, fmt: (v) => (v == null ? "-" : `${Math.round(v)}%`) },
+    { k: "평균 연면적", dist: "scale", f: (s) => s.avg_scale, mine: num(it.scale_m2), fmt: m2 },
+    { k: "평균 대지면적", dist: "site", f: (s) => s.avg_site, mine: num(d.extra.siteArea), fmt: m2 },
+    { k: "평균 설계비", dist: "fee", f: (s) => s.avg_fee, mine: num(it.design_fee), fmt: wonFmt },
+    { k: "평균 공사비", dist: "cost", f: (s) => s.avg_cost, mine: num(it.construct_cost), fmt: wonFmt },
+  ];
+  return list;
+}
+
+/** 값이 전체 심사위원 분포에서 어디쯤인지(0~100%). q는 0~100% 같은 간격 백분위수. 같은 값이 여러 칸이면 그 가운데 */
+function pctRank(v: number | null, q: number[]): number | null {
+  if (v == null || !Number.isFinite(v) || q.length < 2) return null;
+  const step = 100 / (q.length - 1);
+  if (v < q[0]) return 0;
+  if (v > q[q.length - 1]) return 100;
+  const lo = q.findIndex((x) => x >= v);
+  let hi = -1;
+  for (let i = q.length - 1; i >= 0; i--)
+    if (q[i] <= v) {
+      hi = i;
+      break;
+    }
+  if (lo <= hi) return ((lo + hi) / 2) * step;
+  return (hi + (v - q[hi]) / (q[lo] - q[hi])) * step;
+}
+
+/** 시도 이름 줄이기(경상북도→경북, 서울특별시→서울) */
+const shortSido = (s: string) =>
+  s.replace(/(특별자치시|특별자치도|특별시|광역시)$/, "").replace(/^(충청|전라|경상)(남|북)도$/, (_, a: string, b: string) => a[0] + b).replace(/^(경기|강원)도$/, "$1");
+
+const C_JUROR = "#dedede";
+const C_MINE = "#eeaaa6";
+const C_AVG = "#e8202f";
+const C_OTHER = "#3b3b3b";
+
+/** 심사위원 지표 평균값 분석: 위원별 회색 막대 · 본 공모 분홍 막대 · 위촉 위원 평균(빨강 선) · 타 공모 위원 평균(검정 선). 모두 전체 심사위원 중 백분위로 바꿔 같은 눈금 */
+function MetricChart({ d, ins, rows }: { d: CompetitionDetail; ins: CompetitionInsight; rows: JurorRow[] }) {
+  const metrics = jurorMetrics(d);
+  const dist = ins.jurorDist;
+  const W = 1000;
+  const H = 300;
+  const L = 52;
+  const R = 16;
+  const T = 12;
+  const B = 40;
+  const ph = H - T - B;
+  const gw = (W - L - R) / metrics.length;
+  const slots = rows.length + 1; // 위원 수 + 본 공모
+  const bw = Math.min(20, (gw * 0.72) / slots);
+  const y = (p: number) => T + ph - (p / 100) * ph;
+  const cx = (i: number) => L + gw * i + gw / 2;
+
+  const data = metrics.map((m) => {
+    const q = dist?.[m.dist]?.q ?? [];
+    const vals = rows.map((r) => m.f(r.s));
+    const nn = vals.filter((x): x is number => x != null);
+    const a = nn.length ? nn.reduce((s, x) => s + x, 0) / nn.length : null;
+    const other = dist?.[m.dist]?.avg ?? null;
+    return { m, vals, pv: vals.map((v) => pctRank(v, q)), a, pa: pctRank(a, q), other, po: pctRank(other, q), pm: pctRank(m.mine, q) };
+  });
+  const line = (k: "pa" | "po") =>
+    data
+      .map((x, i) => (x[k] == null ? null : `${cx(i).toFixed(1)},${y(x[k]!).toFixed(1)}`))
+      .filter(Boolean)
+      .join(" ");
+
+  return (
+    <div className="mchart">
+      <h4 className="small">심사위원 지표 평균값 분석</h4>
+      <p className="small muted">
+        회색 막대는 심사위원별 위촉된 공모전의 지표 평균값이고, 분홍색 막대는 본 공모의 규모와 비용을 같은 기준으로 바꾼 값입니다. 빨간 꺾은선은 본 공모에 위촉된
+        심사위원들의 평균값, 검은 꺾은선은 같은 기준으로 계산한 전체 심사위원 평균값입니다. 높이는 전체 심사위원 가운데 위치(백분위)이고, 막대에 마우스를 올리면 실제 값이
+        보입니다.
+      </p>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="심사위원 지표 평균값 분석 그래프" className="mchart-svg">
+        {[0, 20, 40, 60, 80, 100].map((p) => (
+          <g key={p}>
+            <line x1={L} x2={W - R} y1={y(p)} y2={y(p)} stroke={p === 0 ? "#c9c9c9" : "#ececec"} />
+            <text x={L - 8} y={y(p) + 4} textAnchor="end" className="mchart-tick">
+              {p}%
+            </text>
+          </g>
+        ))}
+        {data.map((x, i) => {
+          const x0 = cx(i) - (slots * bw) / 2;
+          return (
+            <g key={x.m.k}>
+              {x.pv.map((p, k) =>
+                p == null ? null : (
+                  <rect key={rows[k].j.judge_no} x={x0 + k * bw + 1} y={y(Math.max(p, 0.8))} width={bw - 2} height={y(0) - y(Math.max(p, 0.8))} fill={C_JUROR}>
+                    <title>{`${rows[k].j.name} · ${x.m.k} ${x.m.fmt(x.vals[k])} (상위 ${Math.round(100 - p)}%)`}</title>
+                  </rect>
+                ),
+              )}
+              {x.pm != null && (
+                <rect x={x0 + rows.length * bw + 1} y={y(Math.max(x.pm, 0.8))} width={bw - 2} height={y(0) - y(Math.max(x.pm, 0.8))} fill={C_MINE}>
+                  <title>{`본 공모 · ${x.m.k.replace("평균 ", "")} ${x.m.fmt(x.m.mine)}`}</title>
+                </rect>
+              )}
+              <text x={cx(i)} y={H - B + 22} textAnchor="middle" className="mchart-label">
+                {x.m.k}
+              </text>
+            </g>
+          );
+        })}
+        <polyline points={line("po")} fill="none" stroke={C_OTHER} strokeWidth={3} strokeLinejoin="round" />
+        <polyline points={line("pa")} fill="none" stroke={C_AVG} strokeWidth={3} strokeLinejoin="round" />
+        {data.map((x, i) => (
+          <g key={x.m.k}>
+            {x.po != null && (
+              <circle cx={cx(i)} cy={y(x.po)} r={7} fill="transparent">
+                <title>{`타 공모 위원 평균 · ${x.m.k} ${x.m.fmt(x.other)}`}</title>
+              </circle>
+            )}
+            {x.pa != null && (
+              <circle cx={cx(i)} cy={y(x.pa)} r={7} fill="transparent">
+                <title>{`위촉된 위원 평균 · ${x.m.k} ${x.m.fmt(x.a)}`}</title>
+              </circle>
+            )}
+          </g>
+        ))}
+      </svg>
+      <div className="mchart-legend small">
+        {rows.map((r) => (
+          <span key={r.j.judge_no}>
+            <i className="dot" style={{ background: C_JUROR }} />
+            {r.j.name}
+          </span>
+        ))}
+        <span>
+          <i className="dot" style={{ background: C_MINE }} />본 공모전
+        </span>
+        <span>
+          <i className="dot" style={{ background: C_AVG }} />
+          위촉된 위원 평균
+        </span>
+        <span>
+          <i className="dot" style={{ background: C_OTHER }} />타 공모 위원 평균
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** 위원별 가로 누적 막대(같은 권역·분야 위촉 횟수는 빨강, 나머지는 회색) + 아래 눈금 */
+function StackChart({ rows, labelA, labelB }: { rows: { key: string; href: string; label: string; a: number; total: number }[]; labelA: string; labelB: string }) {
+  if (!rows.length) return <div className="small muted">자료 없음</div>;
+  const top = Math.max(1, ...rows.map((r) => r.total));
+  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find((s) => top / s <= 5) ?? 1000;
+  const max = Math.ceil(top / step) * step;
+  const ticks = Array.from({ length: max / step + 1 }, (_, i) => i * step);
+  const w = (n: number) => `${(n / max) * 100}%`;
+  return (
+    <div className="schart">
+      {rows.map((r) => {
+        const b = Math.max(0, r.total - r.a);
+        return (
+          <div key={r.key} className="schart-row">
+            <Link href={r.href} className="schart-name" title={r.label}>
+              {r.label}
+            </Link>
+            <div className="schart-track" title={`${labelA} ${r.a}회 / ${labelB} ${b}회`}>
+              {r.a > 0 && (
+                <span className="schart-a" style={{ width: w(r.a) }}>
+                  {r.a / max >= 0.04 ? r.a : ""}
+                </span>
+              )}
+              {b > 0 && (
+                <span className="schart-b" style={{ width: w(b) }}>
+                  {b / max >= 0.04 ? b : ""}
+                </span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      <div className="schart-row schart-axis">
+        <span />
+        <div className="schart-ticks">
+          {ticks.map((t) => (
+            <span key={t} style={{ left: w(t) }}>
+              {t}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="schart-row">
+        <span />
+        <div className="small" style={{ textAlign: "center", fontWeight: 600 }}>
+          위촉 횟수
+        </div>
+      </div>
+      <div className="mchart-legend small">
+        <span>
+          <i className="dot sq" style={{ background: C_AVG }} />
+          {labelA}
+        </span>
+        <span>
+          <i className="dot sq" style={{ background: C_JUROR }} />
+          {labelB}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** 심사위원 분석: 지표 비교 · 동일 권역/분야 위촉 · 소재지 · 유형 */
 function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsight }) {
   const it = d.item;
-  const rows = d.jurors
-    .filter((j) => !j.reserve)
+  // 예비 위원은 지표 평균에서 빼고, 동일 권역·분야 그래프에는 아래쪽에 같이 보인다
+  const allRows = d.jurors
     .map((j) => ({ j, s: ins.jurors.find((x) => x.judge_no === j.judge_no) }))
-    .filter((r): r is { j: CompetitionDetail["jurors"][number]; s: InsightJuror } => Boolean(r.s));
+    .filter((r): r is JurorRow => Boolean(r.s))
+    .sort((a, b) => Number(a.j.reserve) - Number(b.j.reserve));
+  const rows = allRows.filter((r) => !r.j.reserve);
   if (!rows.length)
     return (
       <section className="panel" id="jury">
@@ -395,14 +605,7 @@ function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsigh
     const v = rows.map((r) => f(r.s)).filter((x): x is number => x != null);
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
   };
-  const metrics: { k: string; f: (s: InsightJuror) => number | null; mine: number | null; fmt: (v: number | null) => string; other?: number | null }[] = [
-    { k: "위촉횟수", f: (s) => s.appoint, mine: null, fmt: (v) => (v == null ? "-" : `${Math.round(v * 10) / 10}회`), other: ins.jurorAvg.appoint },
-    { k: "지역 다양성(시도 수)", f: (s) => s.sido_count, mine: null, fmt: (v) => (v == null ? "-" : `${Math.round(v * 10) / 10}곳`), other: ins.jurorAvg.sido_count },
-    { k: "분야 집중도", f: (s) => (s.total ? (s.top_usage_n / s.total) * 100 : null), mine: null, fmt: (v) => (v == null ? "-" : `${Math.round(v)}%`) },
-    { k: "평균 연면적", f: (s) => s.avg_scale, mine: num(it.scale_m2), fmt: m2 },
-    { k: "평균 설계비", f: (s) => s.avg_fee, mine: num(it.design_fee), fmt: (v) => (v ? shortWon(v) : "-") },
-    { k: "평균 공사비", f: (s) => s.avg_cost, mine: num(it.construct_cost), fmt: (v) => (v ? shortWon(v) : "-") },
-  ];
+  const metrics = jurorMetrics(d);
 
   const sameSido = rows.filter((r) => it.sido && r.s.main_sido === it.sido).length;
   const sidoCounts = countBy(rows.map((r) => r.s.main_sido ?? "미확인"));
@@ -435,87 +638,36 @@ function JuryAnalysis({ d, ins }: { d: CompetitionDetail; ins: CompetitionInsigh
         </div>
       </div>
 
-      <h4 className="small">심사위원 지표 비교</h4>
-      <div className="table-wrap">
-        <table className="data compact cmetrics">
-          <thead>
-            <tr>
-              <th>지표</th>
-              {rows.map((r) => (
-                <th key={r.j.judge_no}>{r.j.name}</th>
-              ))}
-              <th>위촉 위원 평균</th>
-              <th>본 공모 / 전체 평균</th>
-            </tr>
-          </thead>
-          <tbody>
-            {metrics.map((m) => {
-              const vals = rows.map((r) => m.f(r.s));
-              const a = avg(m.f);
-              const ref = m.mine ?? m.other ?? null;
-              const max = Math.max(0, ...vals.filter((x): x is number => x != null), a ?? 0, ref ?? 0);
-              return (
-                <tr key={m.k} className="main">
-                  <td className="nowrap">{m.k}</td>
-                  {vals.map((v, i) => (
-                    <td key={rows[i].j.judge_no}>
-                      <Bar value={v} max={max} color="#9aa7b8" />
-                      <span className="small">{m.fmt(v)}</span>
-                    </td>
-                  ))}
-                  <td>
-                    <Bar value={a} max={max} color="#e5484d" />
-                    <span className="small">{m.fmt(a)}</span>
-                  </td>
-                  <td>
-                    {ref != null ? (
-                      <>
-                        <Bar value={ref} max={max} color={m.mine != null ? "#f78fb3" : "#1f2329"} />
-                        <span className="small">
-                          {m.fmt(ref)} {m.mine != null ? "(본 공모)" : "(전체)"}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="small muted">-</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <MetricChart d={d} ins={ins} rows={rows} />
 
       <div className="cgrid">
         <div>
-          <h4 className="small">심사위원별 동일 권역 위촉 비율 {it.sido && <span className="muted">({it.sido})</span>}</h4>
-          <ul className="clist">
-            {rows.map((r) => (
-              <li key={r.j.judge_no}>
-                <span className="nowrap">
-                  {r.j.name} <span className="muted small">({r.s.main_sido ?? "-"})</span>
-                </span>
-                <Split a={r.s.same_sido} total={r.s.total} labelA={it.sido ?? ""} />
-                <span className="num small">
-                  {r.s.same_sido}/{r.s.total}회
-                </span>
-              </li>
-            ))}
-          </ul>
+          <h4 className="small">심사위원별 동일 권역 위촉 비율</h4>
+          <StackChart
+            rows={allRows.map((r) => ({
+              key: r.j.judge_no,
+              href: jurorHref(r.j.judge_no),
+              label: `${r.j.name} (${r.j.reserve ? "예비/" : ""}${r.s.main_sido ? shortSido(r.s.main_sido) : "미확인"})`,
+              a: it.sido ? r.s.same_sido : 0,
+              total: r.s.total,
+            }))}
+            labelA={it.sido ? shortSido(it.sido) : "같은 권역"}
+            labelB="기타 권역"
+          />
         </div>
         <div>
-          <h4 className="small">심사위원별 동일 분야 위촉 비율 {it.usage && <span className="muted">({it.usage})</span>}</h4>
-          <ul className="clist">
-            {rows.map((r) => (
-              <li key={r.j.judge_no}>
-                <span className="nowrap">{r.j.name}</span>
-                <Split a={r.s.same_usage} total={r.s.total} labelA={it.usage ?? ""} />
-                <span className="num small">
-                  {r.s.same_usage}/{r.s.total}회
-                </span>
-              </li>
-            ))}
-          </ul>
+          <h4 className="small">심사위원별 동일 분야 위촉 비율</h4>
+          <StackChart
+            rows={allRows.map((r) => ({
+              key: r.j.judge_no,
+              href: jurorHref(r.j.judge_no),
+              label: r.j.reserve ? `${r.j.name} (예비)` : r.j.name,
+              a: it.usage ? r.s.same_usage : 0,
+              total: r.s.total,
+            }))}
+            labelA={it.usage ? `${it.usage} 분야` : "같은 분야"}
+            labelB="기타 분야"
+          />
         </div>
         <div>
           <h4 className="small">심사위원 주 활동 지역 구성</h4>

@@ -979,3 +979,22 @@ details.fold.sub > summary::after { margin-left: 8px; }
 table.data.compact { min-width: 0; }
 table.data.compact th, table.data.compact td { padding: 8px 10px; }
 .ccol .muted.small { font-size: 10px; letter-spacing: -0.3px; }
+
+/* 설계공모 상세 > 심사위원 지표 평균값 분석(세로 막대+꺾은선) · 동일 권역/분야 위촉 비율(가로 누적 막대) */
+.mchart { margin: 14px 0 18px; }
+.mchart-svg { width: 100%; height: auto; display: block; }
+.mchart-tick { font-size: 13px; fill: #555; }
+.mchart-label { font-size: 15px; fill: #222; }
+.mchart-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin-top: 6px; color: #444; }
+.mchart-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.mchart-legend .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+.mchart-legend .dot.sq { border-radius: 2px; }
+.schart { display: grid; gap: 4px; font-size: 14px; }
+.schart-row { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 10px; align-items: center; }
+.schart-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: underline; color: inherit; }
+.schart-track { display: flex; height: 16px; gap: 2px; border-left: 1px solid #c9c9c9; padding-left: 1px; }
+.schart-track span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 700; overflow: hidden; min-width: 2px; }
+.schart-a { background: #e8202f; }
+.schart-b { background: #dedede; color: #fff; }
+.schart-axis .schart-ticks { position: relative; height: 18px; border-top: 1px solid #ececec; }
+.schart-ticks span { position: absolute; top: 2px; transform: translateX(-50%); font-size: 12px; color: #555; }

@@ -261,7 +261,8 @@ async function collectG2bHub(hub: HubClient, days: number) {
  */
 async function collectG2bApi(days: number, deadline = Infinity, until?: string) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
-  const today = until && until < todayKst() ? until : todayKst();
+  const u = until?.replaceAll("-", ""); // 관리 주소는 YYYY-MM-DD 로 받는데 날짜 계산은 YYYYMMDD 라 맞춘다(2026-12-15 from이 NaN 되던 문제)
+  const today = u && /^\d{8}$/.test(u) && u < todayKst() ? u : todayKst();
   let reached: string | null = null;
   const found = new Map<string, G2bItem>();
   let calls = 0;
@@ -1038,7 +1039,8 @@ async function collectG2bWinners(days: number, deadline = Infinity, until?: stri
   const won = new Map<string, { company: string; at: string }>();
   let calls = 0;
   let stopped = false;
-  const today = until && until < todayKst() ? until : todayKst();
+  const u = until?.replaceAll("-", ""); // 관리 주소는 YYYY-MM-DD 로 받는데 날짜 계산은 YYYYMMDD 라 맞춘다(2026-12-15 from이 NaN 되던 문제)
+  const today = u && /^\d{8}$/.test(u) && u < todayKst() ? u : todayKst();
   for (const w of splitWindows(addDays(today, -days), today).reverse()) {
     if (Date.now() > deadline) {
       stopped = true;
