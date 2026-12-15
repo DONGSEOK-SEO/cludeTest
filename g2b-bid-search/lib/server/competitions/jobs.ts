@@ -899,13 +899,13 @@ async function markDuplicates() {
   const g2b = rows.filter((r) => r.source === "g2b");
   const target = new Map<string, string | null>();
   // sameCompetition 과 같은 규칙(이름 열쇠 앞 8글자)을 미리 계산한 열쇠로 비교한다(세움터 수천 건 × 건축HUB 수천 건)
-  const find = (pool: Row[], r: Row) =>
+  const find = (pool: Row[], r: Row, days = 60) =>
     r.key.length < 4
       ? null
       : (pool.find(
           (h) =>
             h.key.length >= 4 &&
-            (h.t == null || r.t == null || Math.abs(h.t - r.t) <= 60 * 86400_000) &&
+            (h.t == null || r.t == null || Math.abs(h.t - r.t) <= days * 86400_000) &&
             (h.key.includes(r.head) || r.key.includes(h.head)),
         )?.id ?? null);
   // 나라장터 공고명은 세움터·건축HUB와 표기가 자주 달라서("화성소방서 마도119…" ↔ "화성 마도119…") 못 찾으면 느슨하게 한 번 더 본다
@@ -938,10 +938,12 @@ async function markDuplicates() {
     else {
       if (!notice) keeper.set(key, g.id);
       t =
+        // 딸린 공고(심사위원 변경 공고)는 원래 공고 몇 달 뒤에 나오기도 한다(학성새벽시장: 89일 뒤)
+        (notice ? (find(hub, g, 240) ?? find(eaisShown, g, 240) ?? find(seoulShown, g, 240)) : null) ??
         find(hub, g) ?? find(eaisShown, g) ?? find(seoulShown, g) ??
         findLoose(hub, g) ?? findLoose(eaisShown, g) ?? findLoose(seoulShown, g) ??
         // 딸린 공고는 나라장터의 원래 공모 공고에도 붙인다
-        (notice ? (find(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g) ?? findLoose(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g)) : null);
+        (notice ? (find(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g, 240) ?? findLoose(g2b.filter((x) => x.id !== g.id && !rosterNoticeOf(x.title)), g)) : null);
       if (t) g2bLinked++;
     }
     target.set(g.id, t);
