@@ -401,44 +401,50 @@ async function collectG2bDocs(deadline: number) {
       }
       if ((jurors.length || r.has_jurors) && info.regEnd && info.submitEnd && info.usage && info.designFee) break;
     }
-    if (jurors.length) {
-      const idOf = await jurorIds(jurors.map((j) => j.name));
+    // 저장 오류(이상한 글자 등) 하나가 전체를 멈추지 않게: 그 공모만 읽은 것으로 표시하고 넘어간다(2026-12-15)
+    try {
+      if (jurors.length) {
+        const idOf = await jurorIds(jurors.map((j) => j.name));
+        await q(
+          `INSERT INTO competition_jurors (competition_id, judge_no, name, org, reserve, ord)
+           SELECT $1, t.no, t.name, t.org, t.res, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::int[]) AS t(no, name, org, res, ord)
+           ON CONFLICT DO NOTHING`,
+          [r.id, jurors.map((j) => idOf(j.name)), jurors.map((j) => j.name), jurors.map((j) => j.org), jurors.map((j) => j.reserve), jurors.map((_, i) => i)],
+        );
+        filled++;
+      }
+      if (Object.keys(info).length) withInfo++;
+      // 공고문 값이 있으면 그것을 쓰고(설계비·제출 마감은 나라장터 목록 값보다 공고문이 정확), 없으면 있던 값 그대로
       await q(
-        `INSERT INTO competition_jurors (competition_id, judge_no, name, org, reserve, ord)
-         SELECT $1, t.no, t.name, t.org, t.res, t.ord FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[], $6::int[]) AS t(no, name, org, res, ord)
-         ON CONFLICT DO NOTHING`,
-        [r.id, jurors.map((j) => idOf(j.name)), jurors.map((j) => j.name), jurors.map((j) => j.org), jurors.map((j) => j.reserve), jurors.map((_, i) => i)],
+        `UPDATE competitions SET detail_at = now(),
+           method = COALESCE(method, $2), usage = COALESCE($3, usage), scale_m2 = COALESCE($4, scale_m2),
+           construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
+           reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
+           announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12), docs_at = now(),
+           extra = CASE WHEN $13::numeric IS NULL THEN extra ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('siteArea', $13::numeric) END,
+           status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
+                         WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
+         WHERE id = $1`,
+        [
+          r.id,
+          info.method ?? null,
+          info.usage ?? null,
+          info.scaleM2 ?? null,
+          info.constructCost ?? null,
+          info.designFee ?? null,
+          info.location ?? null,
+          info.regEnd ?? null,
+          info.submitEnd ?? null,
+          info.reviewDate ?? null,
+          info.announceDate ?? null,
+          info.archAct ?? null,
+          info.siteArea ?? null,
+        ],
       );
-      filled++;
+    } catch (e) {
+      errors.push(`${r.id} 저장: ${(e as Error).message}`);
+      await q(`UPDATE competitions SET detail_at = now(), docs_at = now() WHERE id = $1`, [r.id]);
     }
-    if (Object.keys(info).length) withInfo++;
-    // 공고문 값이 있으면 그것을 쓰고(설계비·제출 마감은 나라장터 목록 값보다 공고문이 정확), 없으면 있던 값 그대로
-    await q(
-      `UPDATE competitions SET detail_at = now(),
-         method = COALESCE(method, $2), usage = COALESCE($3, usage), scale_m2 = COALESCE($4, scale_m2),
-         construct_cost = COALESCE($5, construct_cost), design_fee = COALESCE($6, design_fee), location = COALESCE(location, $7),
-         reg_end = COALESCE($8, reg_end), submit_end = COALESCE($9, submit_end), review_date = COALESCE($10::date, review_date),
-         announce_date = COALESCE($11, announce_date), arch_act = COALESCE(arch_act, $12), docs_at = now(),
-         extra = CASE WHEN $13::numeric IS NULL THEN extra ELSE coalesce(extra, '{}'::jsonb) || jsonb_build_object('siteArea', $13::numeric) END,
-         status = CASE WHEN COALESCE($9, submit_end) IS NULL THEN status
-                       WHEN substr(COALESCE($9, submit_end), 1, 10) >= to_char(now() AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD') THEN 'ongoing' ELSE 'done' END
-       WHERE id = $1`,
-      [
-        r.id,
-        info.method ?? null,
-        info.usage ?? null,
-        info.scaleM2 ?? null,
-        info.constructCost ?? null,
-        info.designFee ?? null,
-        info.location ?? null,
-        info.regEnd ?? null,
-        info.submitEnd ?? null,
-        info.reviewDate ?? null,
-        info.announceDate ?? null,
-        info.archAct ?? null,
-        info.siteArea ?? null,
-      ],
-    );
     checked++;
   }
   return { checked, jurorsFilled: filled, withInfo, downloads, queued: rows.length, filesRefreshed: refreshed, ...(errors.length ? { errors: errors.slice(0, 5) } : {}) };
