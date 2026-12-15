@@ -89,13 +89,15 @@ export async function listArchitects(f: ArchitectQuery): Promise<ArchitectListRe
               count(*) FILTER (WHERE notice_date > ${TODAY} - interval '1 month')::int AS m1,
               mode() WITHIN GROUP (ORDER BY name) AS name
          FROM base GROUP BY akey),
-     l AS (SELECT DISTINCT ON (akey) * FROM base ORDER BY akey, notice_date DESC NULLS LAST, cid DESC)
+     l AS (SELECT DISTINCT ON (akey) * FROM base ORDER BY akey, notice_date DESC NULLS LAST, cid DESC),
+     -- 카테고리: 최근 공모에 주용도가 없으면 주용도가 있는 가장 최근 공모의 것(2026-12-15)
+     u AS (SELECT DISTINCT ON (akey) akey, usage FROM base WHERE usage IS NOT NULL ORDER BY akey, notice_date DESC NULLS LAST, cid DESC)
      SELECT a.akey AS key, a.name, a.win, a.prize, a.m12, a.m6, a.m3, a.m1, o.address,
             l.cid::text AS last_id, l.title AS last_title, l.award AS last_award, l.is_winner AS last_win, l.notice_at AS last_notice,
             l.review_date AS last_review, l.phase AS last_phase, l.status AS last_status, l.sido AS last_sido, l.method AS last_method,
-            l.arch_act AS last_act, l.usage AS last_usage,
+            l.arch_act AS last_act, coalesce(l.usage, u.usage) AS last_usage,
             count(*) OVER () AS total
-       FROM a JOIN l USING (akey) LEFT JOIN architect_offices o ON o.akey = a.akey AND o.status = 'ok'
+       FROM a JOIN l USING (akey) LEFT JOIN u USING (akey) LEFT JOIN architect_offices o ON o.akey = a.akey AND o.status = 'ok'
        ${filter}
       ORDER BY ${ORDER[f.sort]}
       LIMIT ${PAGE_SIZE} OFFSET ${(f.page - 1) * PAGE_SIZE}`,
