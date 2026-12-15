@@ -8,12 +8,12 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { archActFromText } from "./archAct";
 import { fillArchitectOffices } from "./architects";
-import { extractInfo, extractJurors, fileText, orgsForNames, type DocInfo, type DocJuror } from "./docs";
+import { extractInfo, extractJurors, fileText, orgsForNames, usageFromTitle, type DocInfo, type DocJuror } from "./docs";
 import { addDays, dash, normDateTime, splitWindows, todayKst } from "../../dates";
 import { regionOf } from "../../region";
 import { q } from "../db";
 import { callAll, callPage, str, num as g2bNum } from "../g2b";
-import { EAIS_TABS, EaisClient, eaisDetail, eaisFileUrl, type EaisItem } from "./eais";
+import { EAIS_TABS, EaisClient, eaisDetail, eaisFileUrl, USAGE, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
@@ -259,9 +259,10 @@ async function collectG2bHub(hub: HubClient, days: number) {
  * 건축HUB 입찰정보는 건축 업종 공고만 보여 주고, "○○ 건립 설계용역"처럼 공고명에 "공모"가 없는 설계공모도 많아서다.
  * 7일 구간마다 키워드별로 몇 번씩 호출(DATA_GO_KR_KEY 필요, 하루 1,000회 한도와 같이 씀).
  */
-async function collectG2bApi(days: number, deadline = Infinity) {
+async function collectG2bApi(days: number, deadline = Infinity, until?: string) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
-  const today = todayKst();
+  const today = until && until < todayKst() ? until : todayKst();
+  let reached: string | null = null;
   const found = new Map<string, G2bItem>();
   let calls = 0;
   let stopped = false;
@@ -308,8 +309,10 @@ async function collectG2bApi(days: number, deadline = Infinity) {
       }
     }
     await upsertG2b([...found.values()].filter((it) => !before.has(it.no)));
+    reached = w.from;
   }
-  return { found: found.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
+  // reached: 여기까지(공고일) 받았음. 끊겼으면 다음 호출에 g2bUntil 을 이 날 하루 전으로
+  return { found: found.size, calls, from: addDays(today, -days), to: today, reached, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
 }
 
 /** 첨부파일 하나 받기(나라장터 공개 다운로드 주소). 20MB 넘거나 20초 넘으면 버린다 */
@@ -778,14 +781,14 @@ const passedKst = (v: string | null) => {
  * 서울시 '프로젝트 서울' 공모. 목록(2회 호출)은 매번, 상세(공모당 3회)는 처음 보는 것·진행 중인데 3일 지난 것만.
  * 세움터·건축HUB와 겹치는 것은 중복 정리에서 숨긴다(서울에만 있는 공모만 보임).
  */
-async function collectSeoul(deadline: number) {
+async function collectSeoul(deadline: number, rereadAll = false) {
   const client = new SeoulClient();
   const list = await client.list(100);
   if (!list.length) throw new Error("프로젝트 서울 목록이 비어 있습니다(화면 구조가 바뀌었을 수 있음).");
   const stored = new Map(
     (
-      await q<{ id: string; pbp_no: string; step: string | null; detail_at: string | null }>(
-        `SELECT id, pbp_no, step, detail_at::text FROM competitions WHERE source='seoul'`,
+      await q<{ id: string; pbp_no: string; step: string | null; detail_at: string | null; usage: string | null }>(
+        `SELECT id, pbp_no, step, detail_at::text, usage FROM competitions WHERE source='seoul'`,
       )
     ).map((r) => [r.pbp_no, r]),
   );
@@ -823,7 +826,8 @@ async function collectSeoul(deadline: number) {
   const stale = (at: string | null) => !at || Date.now() - new Date(at).getTime() > 72 * 3600_000;
   const queue = list.filter((i) => {
     const st = stored.get(i.seq);
-    return !st?.detail_at || st.step !== i.step || (i.step !== "CPS4000" && stale(st.detail_at));
+    // 주용도가 빈 공모는 끝났어도 3일마다 다시(2026-12-15 개요의 '공모 범위' 안 목록에서 주용도·규모를 못 읽던 것 고침)
+    return rereadAll || !st?.detail_at || st.step !== i.step || ((i.step !== "CPS4000" || !st.usage) && stale(st.detail_at));
   });
   let details = 0;
   let jurorRows = 0;
@@ -994,11 +998,35 @@ export async function fillArchAct() {
 }
 
 /**
+ * 주용도(심사위원·건축가 목록의 '카테고리') 정리·채우기. DB만 쓰며 빠르다.
+ * 1) 건축HUB의 띄어쓰기 없는 이름("문화및집회시설")을 세움터 이름("문화 및 집회시설")으로 맞춘다(같은 용도가 둘로 나뉘어 보이던 것)
+ * 2) 공고문·화면에도 없는 공모는 공모명 낱말로 짐작해 채우고 extra.usageGuess = true 로 표시(2026-12-15)
+ */
+export async function fillUsage() {
+  const names = Object.values(USAGE);
+  const fixed = await q(
+    `UPDATE competitions c SET usage = v.n FROM unnest($1::text[]) AS v(n)
+      WHERE c.usage IS NOT NULL AND c.usage <> v.n AND replace(c.usage, ' ', '') = replace(v.n, ' ', '') RETURNING 1`,
+    [names],
+  );
+  const rows = await q<{ id: string; title: string }>(`SELECT id, title FROM competitions WHERE usage IS NULL`);
+  const hit = rows.map((r) => ({ id: r.id, u: usageFromTitle(r.title) })).filter((r): r is { id: string; u: string } => r.u !== null);
+  if (hit.length) {
+    await q(
+      `UPDATE competitions c SET usage = v.u, extra = coalesce(c.extra, '{}'::jsonb) || '{"usageGuess": true}'::jsonb
+         FROM unnest($1::bigint[], $2::text[]) AS v(id, u) WHERE c.id = v.id`,
+      [hit.map((r) => r.id), hit.map((r) => r.u)],
+    );
+  }
+  return { renamed: fixed.length, empty: rows.length, guessed: hit.length };
+}
+
+/**
  * 나라장터 설계공모 당선작: 조달청 낙찰정보 API(용역 낙찰 목록, 개찰일 기준 7일 구간)에서 공고번호가 같은 낙찰업체를 찾는다.
  * 설계공모는 당선된 업체가 낙찰자로 올라온다(낙찰금액은 비어 있음). 건축HUB·세움터와 겹친 공모는 그쪽에 당선작이 없을 때만 넣는다.
  * 공고명 키워드("설계"·"공모")로 줄여 받는다(collectG2bApi와 같은 키워드). DATA_GO_KR_KEY 필요.
  */
-async function collectG2bWinners(days: number, deadline = Infinity) {
+async function collectG2bWinners(days: number, deadline = Infinity, until?: string) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
   const rows = await q<{ pbp_no: string; target: string }>(
     `SELECT c.pbp_no, coalesce(c.dup_of, c.id)::text AS target FROM competitions c
@@ -1010,7 +1038,7 @@ async function collectG2bWinners(days: number, deadline = Infinity) {
   const won = new Map<string, { company: string; at: string }>();
   let calls = 0;
   let stopped = false;
-  const today = todayKst();
+  const today = until && until < todayKst() ? until : todayKst();
   for (const w of splitWindows(addDays(today, -days), today).reverse()) {
     if (Date.now() > deadline) {
       stopped = true;
@@ -1090,9 +1118,11 @@ export async function runCollect({
   skipEais = false,
   rereadG2bJurors = false,
   retryG2bNoJurors = false, // 명단 못 찾은 나라장터 공모만 첨부를 다시 읽기(pdf 읽기 추가 뒤 2026-12-10)
+  g2bUntil = "", // 나라장터 공고·당선작을 이 날(YYYY-MM-DD)부터 거꾸로 받기(지난 해 채우기용). 비우면 오늘부터
   g2bWinnerDays = 21, // 나라장터 당선작(낙찰정보 API)을 찾을 기간(개찰일 기준, 일). 0이면 건너뜀
   rereadG2bIds = [] as number[], // 이 나라장터 공모들만 명단을 지우고 첨부를 다시 읽기(읽기 규칙을 고친 뒤 잘못 읽힌 공모)
   skipSeoul = false,
+  rereadSeoul = false, // 프로젝트 서울 상세를 모두 다시 읽기(읽기 규칙을 고친 뒤)
   purgePlus = false, // 스코어러 플러스에서 모았던 공모를 지운다(대표 지시 2026-12-10: 약관 위험으로 수집 중단·삭제)
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
   eaisDetailMs = 60_000, // 세움터 공고 상세(심사위원 소속·2등 이하 입상작)에 쓸 시간. 0이면 건너뜀
@@ -1112,7 +1142,7 @@ export async function runCollect({
     summary.eais = { error: (e as Error).message };
   }
   try {
-    summary.seoul = skipSeoul ? { skipped: "프로젝트 서울 건너뜀" } : await collectSeoul(started + 40_000);
+    summary.seoul = skipSeoul ? { skipped: "프로젝트 서울 건너뜀" } : await collectSeoul(started + (rereadSeoul ? 150_000 : 40_000), rereadSeoul);
   } catch (e) {
     ok = false;
     summary.seoul = { error: (e as Error).message };
@@ -1230,13 +1260,13 @@ export async function runCollect({
     }
   } else g2b.hub = { skipped: "시간 부족" };
   try {
-    g2b.api = g2bApiDays > 0 ? await collectG2bApi(g2bApiDays, started + budgetMs - 15_000) : { skipped: "요청" };
+    g2b.api = g2bApiDays > 0 ? await collectG2bApi(g2bApiDays, started + budgetMs - 15_000, g2bUntil || undefined) : { skipped: "요청" };
   } catch (e) {
     ok = false;
     g2b.api = { error: (e as Error).message };
   }
   try {
-    g2b.winners = g2bWinnerDays > 0 ? await collectG2bWinners(g2bWinnerDays, started + budgetMs - 15_000) : { skipped: "요청" };
+    g2b.winners = g2bWinnerDays > 0 ? await collectG2bWinners(g2bWinnerDays, started + budgetMs - 15_000, g2bUntil || undefined) : { skipped: "요청" };
   } catch (e) {
     ok = false;
     g2b.winners = { error: (e as Error).message };
@@ -1246,6 +1276,12 @@ export async function runCollect({
   } catch (e) {
     ok = false;
     summary.archAct = { error: (e as Error).message };
+  }
+  try {
+    summary.usage = await fillUsage();
+  } catch (e) {
+    ok = false;
+    summary.usage = { error: (e as Error).message };
   }
   try {
     await q(`DELETE FROM competitions WHERE source='g2b' AND title ~ $1`, [NOT_COMPETITION.source]);

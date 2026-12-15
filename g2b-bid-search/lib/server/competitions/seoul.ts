@@ -60,13 +60,20 @@ export function parseSummary(html: string) {
     const k = text(m[2]).replace(/\s+/g, "");
     if (k && !(k in out)) out[k] = text(m[4]).replace(/\s+/g, " ");
   }
+  // '공모 범위' 칸 안의 목록: <li><span class="sum_box">건축물 주 용도</span> 업무시설 : 공공업무시설</li> (위치·부지면적·규모도 여기)
+  for (const m of html.matchAll(/<li[^>]*>\s*<span[^>]*class="sum_box"[^>]*>([\s\S]*?)<\/span>([\s\S]*?)<\/li>/g)) {
+    const k = text(m[1]).replace(/\s+/g, "");
+    if (k && !(k in out)) out[k] = text(m[2]).replace(/\s+/g, " ");
+  }
   const million = (v?: string) => {
     const n = Number((v ?? "").replace(/,/g, "").match(/[\d.]+/)?.[0]);
     return Number.isFinite(n) && n > 0 ? Math.round(n * (/백만/.test(v ?? "") ? 1e6 : /억/.test(v ?? "") ? 1e8 : 1)) : null;
   };
   const scaleText = out["규모"] ?? "";
-  const area = /이상|이하|미만|초과|내외/.test(scaleText) ? null : scaleText.match(/연면적[^\d]{0,10}([\d,]+(?:\.\d+)?)\s*(?:㎡|m2|m²)/);
-  const usageRaw = out["건축물용도"] ?? out["용도"] ?? "";
+  // 연면적 숫자 바로 뒤에 '이상·이하·내외'가 붙으면 범위라 버림(건폐율 '10% 이하' 같은 다른 문장은 상관없음)
+  const am = scaleText.match(/(?:연면적|계획면적)[^\d]{0,10}([\d,]+(?:\.\d+)?)\s*(?:㎡|m2|m²)([^,/\n]{0,8})/);
+  const area = am && !/이상|이하|미만|초과|내외/.test(am[2]) ? am : null;
+  const usageRaw = out["건축물주용도"] ?? out["건축물용도"] ?? out["주용도"] ?? out["용도"] ?? "";
   return {
     method: (out["공모전유형"] ?? "").replace(/\s*공모$/, "").trim() || null,
     usage: usageRaw ? normalizeUsage(usageRaw) : null,
