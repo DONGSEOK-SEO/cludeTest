@@ -1,7 +1,7 @@
 // 건축HUB 심사결과서류(2026-12-16): 결과가 등록된 공모의 서류 목록을 받고, 심사결과(의결서)에서 참가 사무소(미입상 포함)를 채운다.
 // - 서류 목록(심사결과·심사의견·투표결과 등 PDF)은 competitions.hub_result 에 둔다. 상세 화면에서 원문 PDF를 열 수 있게 한다
 // - 의결서가 글자 있는 PDF면 바로 읽는다(via 'text'). 스캔본은 직원이 화면으로 읽어 data/hub-entrants.json 에 적고(via 'manual'),
-//   수집 때 그 파일을 DB에 입힌다(대표 결정 2026-12-16: OCR 서비스 대신 요청할 때마다 직원이 읽어 채움)
+//   수집 때 그 파일을 DB에 입힌다(2026-12-16 결정. 2026-12-17부터 스캔본은 collectHubOpinions 가 Vision OCR로도 읽음)
 import "server-only";
 import manual from "@/data/hub-entrants.json";
 import { q } from "../db";
@@ -9,6 +9,7 @@ import { pdfText } from "./docs";
 import { entrantKey, parseEntrants } from "./entrants";
 import { HubClient, type HubResultFile } from "./hub";
 import { ensureEntrants } from "./entrantsSchema";
+import { hasVision, OcrBudgetError, ocrPdf } from "./ocr";
 
 /** data/hub-entrants.json 한 줄: 열쇠는 "공고번호|차수" */
 interface ManualEntry {
@@ -19,12 +20,12 @@ const MANUAL = manual as Record<string, ManualEntry>;
 
 export interface HubResult {
   files: { kind: HubResultFile["kind"]; name: string; file: string }[];
-  via: "text" | "manual" | "pending" | "none"; // none: 의결서 없음
+  via: "text" | "ocr" | "manual" | "pending" | "none"; // none: 의결서 없음, pending: 스캔본이라 OCR·직원 읽기 차례
   at: string;
   error?: string;
 }
 
-async function saveEntrants(id: string, names: string[], via: "text" | "manual") {
+async function saveEntrants(id: string, names: string[], via: "text" | "ocr" | "manual") {
   await q(`DELETE FROM competition_entrants WHERE competition_id = $1`, [id]);
   const uniq = [...new Map(names.map((n) => [entrantKey(n), n.trim()])).entries()].filter(([k]) => k.length >= 2);
   if (!uniq.length) return 0;
@@ -109,4 +110,81 @@ export async function collectHubResults(hub: HubClient, deadline: number, limit 
   }
   const manualApplied = await applyManualEntrants();
   return { queued: todo.length, done, text, pending, manual: manualApplied, ...(errors.length ? { errors: errors.slice(0, 10) } : {}) };
+}
+
+const OPINION_PAGES = 12; // 심사의견서는 위원 수만큼 쪽이 늘어난다. 앞 12쪽까지만 읽는다
+const RESULT_PAGES = 3; // 의결서·투표결과는 1~2쪽
+
+const hasText = (t: string) => t.replace(/\s/g, "").length > 40;
+
+/**
+ * 심사평(심사의견 PDF)을 글자로 저장하고, 스캔본 의결서의 참가 사무소를 OCR로 채운다(2026-12-17).
+ * - 글자 PDF면 그대로(via text). 스캔본은 GOOGLE_VISION_KEY 가 있을 때만 OCR(via ocr), 없으면 'scan'으로 두고 키가 생기면 다시 본다
+ * - 이번 달 무료 쪽수(ocr.ts)를 다 쓰면 멈추고 다음 달에 이어 한다
+ */
+export async function collectHubOpinions(hub: HubClient, deadline: number, limit = 200) {
+  await ensureEntrants();
+  const vision = hasVision();
+  const todo = await q<{ id: string; pbp_no: string; cycl: string; files: HubResult["files"]; via: string | null; opinion_via: string | null }>(
+    `SELECT id, pbp_no, cycl, hub_result->'files' AS files, hub_result->>'via' AS via, hub_opinion_via AS opinion_via
+       FROM competitions
+      WHERE source = 'hub' AND jsonb_array_length(coalesce(hub_result->'files', '[]'::jsonb)) > 0
+        AND ${vision ? "hub_ocr_at IS NULL" : "hub_opinion_via IS NULL"}
+      ORDER BY notice_date DESC NULLS LAST LIMIT $1`,
+    [limit],
+  );
+  let opinions = 0;
+  let ocrPages = 0;
+  let entrants = 0;
+  let budget = false;
+  const errors: string[] = [];
+  for (const c of todo) {
+    if (Date.now() > deadline - 15_000) break;
+    try {
+      const op = c.files.find((f) => f.kind === "opinion");
+      let opinion: string | null = null;
+      let opinionVia: string | null = op ? null : "none";
+      if (op && c.opinion_via !== "text" && c.opinion_via !== "ocr") {
+        const buf = await hub.resultFile(op.file);
+        const t = await pdfText(buf, OPINION_PAGES).catch(() => "");
+        if (hasText(t)) [opinion, opinionVia] = [t, "text"];
+        else if (vision) {
+          const r = await ocrPdf(buf, OPINION_PAGES);
+          ocrPages += r.pages;
+          [opinion, opinionVia] = hasText(r.text) ? [r.text, "ocr"] : [null, "empty"];
+        } else opinionVia = "scan";
+      }
+      // 스캔본 의결서의 참가 사무소(직원이 읽어 둔 것이 없을 때만)
+      if (vision && c.via === "pending" && !MANUAL[`${c.pbp_no}|${c.cycl}`]) {
+        const main = c.files.find((f) => f.kind === "result") ?? c.files.find((f) => f.kind === "vote");
+        if (main) {
+          const r = await ocrPdf(await hub.resultFile(main.file), RESULT_PAGES);
+          ocrPages += r.pages;
+          const jurorOrgs = await q<{ org: string }>(`SELECT DISTINCT org FROM competition_jurors WHERE competition_id = $1 AND org IS NOT NULL`, [c.id]);
+          const names = parseEntrants(r.text, new Set(jurorOrgs.map((j) => entrantKey(j.org))));
+          if (names.length) {
+            await saveEntrants(c.id, names, "ocr");
+            await q(`UPDATE competitions SET hub_result = jsonb_set(hub_result, '{via}', '"ocr"') WHERE id = $1`, [c.id]);
+            entrants++;
+          }
+        }
+      }
+      if (opinion) opinions++;
+      await q(
+        `UPDATE competitions SET hub_opinion = coalesce($2, hub_opinion), hub_opinion_via = coalesce($3, hub_opinion_via),
+                hub_ocr_at = CASE WHEN $4 THEN now() ELSE hub_ocr_at END WHERE id = $1`,
+        [c.id, opinion?.slice(0, 60_000) ?? null, opinionVia, vision],
+      );
+    } catch (e) {
+      if (e instanceof OcrBudgetError) {
+        budget = true;
+        break;
+      }
+      const msg = (e as Error).message.slice(0, 200);
+      errors.push(`${c.pbp_no}: ${msg}`);
+      // 같은 서류에서 계속 막히지 않게 표시하고 넘어간다(다시 보려면 hub_ocr_at 을 비운다)
+      await q(`UPDATE competitions SET hub_opinion_via = coalesce(hub_opinion_via, 'error'), hub_ocr_at = CASE WHEN $2 THEN now() ELSE hub_ocr_at END WHERE id = $1`, [c.id, vision]);
+    }
+  }
+  return { vision, queued: todo.length, opinions, entrants, ocrPages, ...(budget ? { budget: "이번 달 OCR 쪽수 다 씀" } : {}), ...(errors.length ? { errors: errors.slice(0, 10) } : {}) };
 }

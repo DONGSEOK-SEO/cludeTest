@@ -88,6 +88,8 @@ export interface CompetitionDetail {
   entrants: { name: string; prize: boolean }[];
   /** 건축HUB 심사결과서류(심사결과·심사위원별 심사의견 등). /api/competitions/hub-file?id=&kind= 로 연다 */
   resultFiles: { kind: string; name: string }[];
+  /** 건축HUB 심사평(심사의견 PDF 글자). ocr: 스캔본을 글자 인식으로 읽음(틀린 글자 있을 수 있음) */
+  opinion: { text: string; ocr: boolean } | null;
 }
 
 export interface JurorHistory {
