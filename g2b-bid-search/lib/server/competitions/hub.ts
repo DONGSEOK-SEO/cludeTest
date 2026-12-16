@@ -126,6 +126,9 @@ const num = (v: unknown) => {
   return s(v) && Number.isFinite(n) ? n : null;
 };
 
+/** 건축HUB 결과 서류 다운로드 실패(사이트 장애·요청 방식 변경). 서류 탓이 아니므로 수집 쪽은 표시 없이 멈춘다 */
+export class HubDownloadError extends Error {}
+
 export class HubClient {
   private cookie = "";
   private csrf = "";
@@ -348,7 +351,7 @@ export class HubClient {
         if (buf.length > 25_000_000) throw new Error("파일이 너무 큽니다");
         return buf;
       } catch (e) {
-        if (attempt >= 1) throw new Error(`건축HUB 결과 서류 받기 실패: ${(e as Error).message}`);
+        if (attempt >= 1) throw new HubDownloadError(`건축HUB 결과 서류 받기 실패: ${(e as Error).message}`);
         await sleep(2000);
       }
     }
