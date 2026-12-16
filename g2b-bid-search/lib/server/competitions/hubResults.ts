@@ -7,7 +7,7 @@ import manual from "@/data/hub-entrants.json";
 import { q } from "../db";
 import { pdfText } from "./docs";
 import { entrantKey, parseEntrants } from "./entrants";
-import { HubClient, type HubResultFile } from "./hub";
+import { HubClient, HubDownloadError, type HubResultFile } from "./hub";
 import { ensureEntrants } from "./entrantsSchema";
 import { hasVision, OcrBudgetError, OcrServiceError, ocrPdf } from "./ocr";
 
@@ -77,6 +77,7 @@ export async function collectHubResults(hub: HubClient, deadline: number, limit 
   let done = 0;
   let text = 0;
   let pending = 0;
+  let downFail = false;
   const errors: string[] = [];
   for (const c of todo) {
     if (Date.now() > deadline - 10_000) break;
@@ -86,8 +87,11 @@ export async function collectHubResults(hub: HubClient, deadline: number, limit 
       const main = r.files.find((f) => f.kind === "result") ?? r.files.find((f) => f.kind === "vote");
       if (main) {
         r.via = "pending";
-        if (!MANUAL[`${c.pbp_no}|${c.cycl}`]) {
-          const buf = await hub.resultFile(main.file);
+        if (!MANUAL[`${c.pbp_no}|${c.cycl}`] && !downFail) {
+          const buf = await hub.resultFile(main.file).catch((e) => {
+            if (e instanceof HubDownloadError) downFail = true; // 다운로드 장애: 남은 공모는 서류 목록만 받는다
+            throw e;
+          });
           const t = await pdfText(buf, 8).catch(() => "");
           if (t.replace(/\s/g, "").length > 40) {
             const jurorOrgs = await q<{ org: string }>(`SELECT DISTINCT org FROM competition_jurors WHERE competition_id = $1 AND org IS NOT NULL`, [c.id]);
@@ -125,11 +129,12 @@ const hasText = (t: string) => t.replace(/\s/g, "").length > 40;
 export async function collectHubOpinions(hub: HubClient, deadline: number, limit = 200) {
   await ensureEntrants();
   const vision = hasVision();
+  // 2026-12-17 09:30 전 'error'는 건축HUB 다운로드 장애로 표시된 것이라 한 번 더 본다
   const todo = await q<{ id: string; pbp_no: string; cycl: string; files: HubResult["files"]; via: string | null; opinion_via: string | null }>(
     `SELECT id, pbp_no, cycl, hub_result->'files' AS files, hub_result->>'via' AS via, hub_opinion_via AS opinion_via
        FROM competitions
       WHERE source = 'hub' AND jsonb_array_length(coalesce(hub_result->'files', '[]'::jsonb)) > 0
-        AND ${vision ? "hub_ocr_at IS NULL" : "hub_opinion_via IS NULL"}
+        AND ${vision ? "(hub_ocr_at IS NULL OR (hub_opinion_via = 'error' AND hub_ocr_at < '2026-12-17 09:30+09'))" : "hub_opinion_via IS NULL"}
       ORDER BY notice_date DESC NULLS LAST LIMIT $1`,
     [limit],
   );
@@ -181,7 +186,7 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
         budget = true;
         break;
       }
-      if (e instanceof OcrServiceError) {
+      if (e instanceof OcrServiceError || e instanceof HubDownloadError) {
         stopped = e.message;
         break;
       }
