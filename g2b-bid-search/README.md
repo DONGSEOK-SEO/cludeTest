@@ -84,6 +84,8 @@ NTIS 국가R&D 과제검색 오픈API에서 내역사업명에 "디딤돌"이 �
     - 목록(진행중 전체·완료 결과 미등록·완료 결과 등록 탭)은 HTML에서 공고번호·차수·진행단계만 읽는다.
     - 상세는 JSON 요청: 공고 정보(`idx-drm-designPbpInfo.do`), 일정(`idx-dpr-selectDesignPbpSchdlList.do`), 심사위원(`idx-jdp-designPbpJdgInfo.do`), 당선작(`idx-dpr-designPbpPrwinPdtList.do`). 화면의 `_csrf` 값을 `X-CSRF-TOKEN` 헤더로, `X-Requested-With`를 같이 보내야 한다.
     - 심사위원은 건축HUB 고유번호(`judge_no`)로 묶어 "심사 이력"(이 DB 안의 심사 공모 수)을 센다.
+    - 심사결과서류(2026-12-16): `POST /portal/dps/rec/select-srng-rslt-and-rec-info.do`가 심사방식 의결서·심사위원별 심사의견·투표결과·심사결과(의결서)·검토의견 파일 목록을 주고, 파일은 `POST /cmm/fms/fileDown2.do {"srvrFileNm"}`로 받는다(로그인 불필요). 결과 등록 공모 248건 중 247건에 있다. 목록은 `competitions.hub_result`, 상세 화면에서 원문 PDF를 `/api/competitions/hub-file?id=&kind=`로 연다.
+    - 참가 사무소(미입상 포함): 의결서가 글자 있는 PDF면 수집 때 읽고(`entrants.ts`), 스캔본(약 80%)은 직원이 화면으로 읽어 `data/hub-entrants.json`(`"공고번호|차수": {title, names}`)에 적는다. 수집 때 그 파일을 `competition_entrants`에 입힌다(OCR 서비스는 쓰지 않음, 대표 결정 2026-12-16).
   - **나라장터 공고**: 낙찰방법이 설계공모(일반·제안)이거나 공고명에 "설계공모"·"제안공모"가 들어간 공고(업종 제한과 무관)
     - 건축HUB "입찰정보"(나라장터 공고 중 건축 업종): 최근 90일
     - 조달청 입찰공고 API(`getBidPblancListInfoServcPPSSrch02`, 용역 전체, `DATA_GO_KR_KEY`): 최근 14일. 공고명 "설계"·"공모"로 받아 낙찰방법으로 거른다(7일 구간마다 4~6회). 건축HUB 입찰정보는 건축 업종만 보여 주고, "○○ 건립 설계용역"처럼 공고명에 "공모"가 없는 설계공모도 많다.

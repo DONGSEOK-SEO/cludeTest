@@ -347,6 +347,37 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
                 </ul>
               </section>
             )}
+            {d.entrants.length > 0 && (
+              <section className="panel">
+                <h3>참가 사무소</h3>
+                <p className="small muted">심사결과(의결서)에 적힌 사무소 {d.entrants.length}곳입니다. 미입상 사무소도 포함합니다.</p>
+                <ul className="crecent">
+                  {d.entrants.map((e) => (
+                    <li key={e.name}>
+                      <span className={`tag${e.prize ? "" : " muted"}`}>{e.prize ? "입상" : "참가"}</span>
+                      <span className="name">{e.name}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {d.resultFiles.length > 0 && (
+              <section className="panel">
+                <h3>심사결과 서류</h3>
+                <ul className="crecent">
+                  {d.resultFiles.map((f) => (
+                    <li key={f.kind}>
+                      <span className="tag">{RESULT_KIND[f.kind] ?? "서류"}</span>
+                      <a className="name" href={`/api/competitions/hub-file?id=${it.id}&kind=${f.kind}`} target="_blank" rel="noreferrer">
+                        {f.name}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+                <p className="small muted">건축HUB에 공개된 원문 PDF입니다. 심사위원별 심사의견은 원문에서 확인하세요.</p>
+              </section>
+            )}
           </div>
         </div>
 
@@ -363,6 +394,15 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
     </JuryShell>
   );
 }
+
+const RESULT_KIND: Record<string, string> = {
+  result: "심사결과",
+  opinion: "심사의견",
+  vote: "투표·점수",
+  method: "심사방식",
+  review: "검토의견",
+  contact: "사전접촉",
+};
 
 function Pair({ k, children }: { k: string; children: React.ReactNode }) {
   return (

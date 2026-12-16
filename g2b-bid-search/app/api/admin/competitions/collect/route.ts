@@ -12,6 +12,7 @@
 //   {"g2bApiDays": 365, "g2bUntil": "2024-12-31", "skipHub": true, "skipEais": true, "skipSeoul": true, "eaisDetailSec": 0, "eaisDocsSec": 0, "g2bWinnerDays": 0}
 // 프로젝트 서울 상세(주용도·규모 등)를 모두 다시 읽을 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "rereadSeoul": true}
 // 나라장터 당선작(조달청 낙찰정보)을 지난 기간까지 찾을 때: {"g2bApiDays": 0, "skipHub": true, "skipEais": true, "skipSeoul": true, "g2bWinnerDays": 200}
+// 건축HUB 심사결과서류(참가 사무소·심사의견 PDF)만 몰아서 받을 때: {"g2bApiDays": 0, "skipEais": true, "skipSeoul": true, "eaisDocsSec": 0, "eaisDetailSec": 0, "g2bWinnerDays": 0, "hubResultsSec": 180}
 // 잘못 읽힌 나라장터 공모 몇 건만 명단을 지우고 다시 읽을 때: "rereadG2bIds": [613, 7073]
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";
@@ -21,7 +22,7 @@ export const maxDuration = 300;
 
 export async function POST(request: Request) {
   if (!checkSecret(request)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; purgePlus?: boolean; eaisDocsSec?: number; eaisDetailSec?: number; g2bWinnerDays?: number; g2bUntil?: string; rereadSeoul?: boolean };
+  const b = (await request.json().catch(() => ({}))) as { g2bDays?: number; g2bApiDays?: number; skipHub?: boolean; skipEais?: boolean; rereadG2bJurors?: boolean; retryG2bNoJurors?: boolean; rereadG2bIds?: number[]; skipSeoul?: boolean; purgePlus?: boolean; eaisDocsSec?: number; eaisDetailSec?: number; g2bWinnerDays?: number; g2bUntil?: string; rereadSeoul?: boolean; hubResultsSec?: number };
   const g2bDays = Number.isFinite(b.g2bDays) ? Math.min(365, Math.max(7, Number(b.g2bDays))) : 90;
   const g2bApiDays = Number.isFinite(b.g2bApiDays) ? (Number(b.g2bApiDays) <= 0 ? 0 : Math.min(365, Math.max(7, Number(b.g2bApiDays)))) : 14;
   const result = await runCollect({ budgetMs: 240_000, kind: "manual", g2bDays, g2bApiDays, skipHub: b.skipHub === true, skipEais: b.skipEais === true,
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
     rereadSeoul: b.rereadSeoul === true,
     g2bWinnerDays: Number.isFinite(b.g2bWinnerDays) ? Math.min(365, Math.max(0, Math.floor(Number(b.g2bWinnerDays)))) : 21,
     eaisDocsMs: Number.isFinite(b.eaisDocsSec) ? Math.min(230, Math.max(0, Number(b.eaisDocsSec))) * 1000 : 50_000,
+    hubResultsMs: Number.isFinite(b.hubResultsSec) ? Math.min(230, Math.max(0, Number(b.hubResultsSec))) * 1000 : 25_000,
     eaisDetailMs: Number.isFinite(b.eaisDetailSec) ? Math.min(230, Math.max(0, Number(b.eaisDetailSec))) * 1000 : 60_000,
   });
   return NextResponse.json(result, { status: result.ok ? 200 : 207 });

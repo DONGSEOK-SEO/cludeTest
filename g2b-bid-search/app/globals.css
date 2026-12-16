@@ -660,6 +660,11 @@ table.data tr.expand td {
   color: var(--warn);
 }
 
+.tag.muted {
+  background: var(--line, #eee);
+  color: var(--muted, #666);
+}
+
 .soon {
   color: var(--danger);
   font-weight: 700;
