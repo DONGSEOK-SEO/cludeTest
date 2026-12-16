@@ -84,6 +84,10 @@ export interface CompetitionDetail {
   extra: { regStart?: string; regWay?: string; submitWay?: string; qualify?: string; siteArea?: number };
   jurors: Juror[];
   winners: Winner[];
+  /** 건축HUB 심사결과(의결서)에 적힌 참가 사무소(미입상 포함). prize: 당선·입상 목록에도 있는 사무소 */
+  entrants: { name: string; prize: boolean }[];
+  /** 건축HUB 심사결과서류(심사결과·심사위원별 심사의견 등). /api/competitions/hub-file?id=&kind= 로 연다 */
+  resultFiles: { kind: string; name: string }[];
 }
 
 export interface JurorHistory {

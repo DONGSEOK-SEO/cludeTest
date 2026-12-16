@@ -12,6 +12,8 @@ import {
   isPhase,
 } from "../../competition-types";
 import { q } from "../db";
+import { entrantKey } from "./entrants";
+import { ensureEntrants } from "./entrantsSchema";
 import { archActFromText } from "./archAct";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -21,10 +23,13 @@ export const EXPORT_LIMIT = 5000;
 let columnsReady: Promise<unknown> | null = null;
 function ready() {
   // extra(2026-12-14)도 같은 방식: 상세 조회가 매일 수집(ensureSchema)보다 먼저 배포되면 열이 없어 오류가 났다
-  columnsReady ??= q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT, ADD COLUMN IF NOT EXISTS extra JSONB`).catch((e) => {
-    columnsReady = null;
-    throw e;
-  });
+  // 참가 사무소(hub_result·competition_entrants, 2026-12-16)도 같은 이유로 여기서 만든다
+  columnsReady ??= q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS link_url TEXT, ADD COLUMN IF NOT EXISTS extra JSONB`)
+    .then(() => ensureEntrants())
+    .catch((e) => {
+      columnsReady = null;
+      throw e;
+    });
   return columnsReady;
 }
 
@@ -148,13 +153,21 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
   await ready();
   if (!/^\d{1,18}$/.test(id)) return null;
   const [item] = await q<
-    Row & { purpose: string | null; dept: string | null; schedule: { name: string; date: string }[] | null; extra: CompetitionDetail["extra"] | null }
+    Row & {
+      purpose: string | null;
+      dept: string | null;
+      schedule: { name: string; date: string }[] | null;
+      extra: CompetitionDetail["extra"] | null;
+      result_files: { kind: string; name: string }[] | null;
+    }
   >(
-    `SELECT ${COLS}, c.purpose, c.dept, c.schedule, c.extra FROM competitions c WHERE c.id = $1`,
+    `SELECT ${COLS}, c.purpose, c.dept, c.schedule, c.extra,
+            (SELECT jsonb_agg(jsonb_build_object('kind', f->>'kind', 'name', f->>'name')) FROM jsonb_array_elements(c.hub_result->'files') f) AS result_files
+       FROM competitions c WHERE c.id = $1`,
     [id],
   );
   if (!item) return null;
-  const [jurors, winners] = await Promise.all([
+  const [jurors, winners, entrantRows] = await Promise.all([
     q<CompetitionDetail["jurors"][number]>(
       `SELECT j.judge_no, j.name, j.org, j.position, j.reserve, coalesce(j.fields, '{}') AS fields,
               (SELECT count(*)::int FROM competition_jurors x JOIN competitions xc ON xc.id = x.competition_id
@@ -166,9 +179,12 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
       `SELECT rank_sn, award, company, designer, is_winner, description FROM competition_winners WHERE competition_id = $1 ORDER BY rank_sn`,
       [id],
     ),
+    q<{ name: string }>(`SELECT name FROM competition_entrants WHERE competition_id = $1 ORDER BY ord`, [id]),
   ]);
-  const { purpose, dept, schedule, extra, ...rest } = item;
-  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners };
+  const prizeKeys = new Set(winners.flatMap((w) => (w.company ?? "").split(/\s*[,+&/]\s*/).map(entrantKey)));
+  const entrants = entrantRows.map((e) => ({ name: e.name, prize: prizeKeys.has(entrantKey(e.name)) }));
+  const { purpose, dept, schedule, extra, result_files, ...rest } = item;
+  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [] };
 }
 
 /** 심사위원 한 명이 이 DB에서 심사한 공모 목록 */

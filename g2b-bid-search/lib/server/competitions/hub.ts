@@ -26,6 +26,22 @@ const textOf = (html: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** 심사결과서류 종류와 화면 응답의 열 이름 앞부분(순서가 serverFile01~06 순서) */
+const RESULT_KINDS = [
+  ["method", "srngLtfr"], // 심사방식 의결서
+  ["opinion", "evlRsndc"], // 심사위원별 심사의견(평가 사유서)
+  ["vote", "voteRslt"], // 투표결과·평가점수
+  ["result", "srngRslt"], // 심사결과(의결서): 순위·업체명, 미입상 포함
+  ["review", "rvwOpnnLtfr"], // 전문위원회 검토의견
+  ["contact", "priorCntctRptActnStts"], // 사전접촉 신고 조치
+] as const;
+export type HubResultKind = (typeof RESULT_KINDS)[number][0];
+export interface HubResultFile {
+  kind: HubResultKind;
+  name: string;
+  file: string; // 서버 파일 이름(받기 요청에 씀)
+}
+
 /** 목록 탭: 진행중 전체 / 완료(결과 미등록) / 완료(결과 등록) */
 export const HUB_TABS = [
   { tabNo: "2", schdlSn: "0", status: "ongoing" as const },
@@ -265,6 +281,53 @@ export class HubClient {
       isWinner: s(x.prwinYn) === "Y",
       description: textOf(s(x.pdtExpln)) || null,
     }));
+  }
+
+  /**
+   * 결과 화면의 '심사결과서류' 목록(2026-12-16 확인). 파일은 PDF이고 로그인 없이 받힌다.
+   * 서버 파일 이름 serverFile01~06 은 아래 순서로 짝지어 나온다(심사방식 의결서, 심사위원별 심사의견, 투표결과, 심사결과, 전문위원회 검토, 사전접촉 신고)
+   */
+  async results(pbpNo: string, cycl: number): Promise<HubResultFile[]> {
+    const d = await this.json<{ srngRsltRecInfo2?: Record<string, unknown> }>("/portal/dps/rec/select-srng-rslt-and-rec-info.do", {
+      designPbpNo: pbpNo,
+      cycl: String(cycl),
+    });
+    const o = d.srngRsltRecInfo2 ?? {};
+    return RESULT_KINDS.flatMap(([kind, key], i) => {
+      const name = s(o[`${key}AtchFileNm`]);
+      const file = s(o[`serverFile0${i + 1}`]);
+      return name && file && file !== "null" ? [{ kind, name, file }] : [];
+    });
+  }
+
+  /** 결과 서류 한 개(PDF) */
+  async resultFile(file: string): Promise<Buffer> {
+    for (let attempt = 0; ; attempt++) {
+      await sleep(GAP_MS);
+      try {
+        const res = await fetch(`${BASE}/cmm/fms/fileDown2.do`, {
+          method: "POST",
+          headers: {
+            "User-Agent": UA,
+            "Content-Type": "application/json;charset=UTF-8",
+            ...(this.cookie ? { Cookie: this.cookie } : {}),
+            ...(this.csrf ? { "X-CSRF-TOKEN": this.csrf } : {}),
+            Referer: LIST,
+          },
+          body: JSON.stringify({ srvrFileNm: file }),
+          cache: "no-store",
+          signal: AbortSignal.timeout(40000),
+        });
+        this.calls++;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 25_000_000) throw new Error("파일이 너무 큽니다");
+        return buf;
+      } catch (e) {
+        if (attempt >= 1) throw new Error(`건축HUB 결과 서류 받기 실패: ${(e as Error).message}`);
+        await sleep(2000);
+      }
+    }
   }
 
   /** 건축HUB '입찰정보'(나라장터 공고) 검색. startDay~endDay: YYYY-MM-DD (게시일) */

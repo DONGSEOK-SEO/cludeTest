@@ -16,6 +16,7 @@ import { q } from "../db";
 import { callAll, callPage, str, num as g2bNum } from "../g2b";
 import { EAIS_TABS, EaisClient, eaisDetail, eaisFileUrl, USAGE, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
+import { collectHubResults } from "./hubResults";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
 
@@ -1134,6 +1135,7 @@ export async function runCollect({
   eaisDocsMs = 50_000, // 세움터 첨부 pdf(심사위원 소속) 읽기에 쓸 시간. 0이면 건너뜀
   eaisDetailMs = 60_000, // 세움터 공고 상세(심사위원 소속·2등 이하 입상작)에 쓸 시간. 0이면 건너뜀
   architectsMs = 30_000, // 대한건축사협회에서 사무소 주소 찾기에 쓸 시간. 0이면 건너뜀
+  hubResultsMs = 25_000, // 건축HUB 심사결과서류(참가 사무소)에 쓸 시간. 0이면 건너뜀(직원이 읽은 파일 입히기도 건너뜀)
 } = {}) {
   const started = Date.now();
   await ensureSchema();
@@ -1239,6 +1241,14 @@ export async function runCollect({
         if ((await fetchWinners(hub, ids.get(`${it.pbpNo}|${it.cycl}`)!, it)) > 0) winnerSets++;
       } catch (e) {
         errors.push(`${it.pbpNo} 당선작: ${(e as Error).message}`);
+      }
+    }
+    // 심사결과서류(의결서의 참가 사무소, 심사의견 PDF). 정해진 시간만큼, 못 한 것은 다음 실행에서
+    if (hubResultsMs > 0) {
+      try {
+        summary.hubResults = await collectHubResults(hub, Math.min(Date.now() + hubResultsMs, started + hubBudget));
+      } catch (e) {
+        errors.push(`심사결과서류: ${(e as Error).message}`);
       }
     }
     summary.details = { done: details, queued: detailQueue.length, jurorRows };
