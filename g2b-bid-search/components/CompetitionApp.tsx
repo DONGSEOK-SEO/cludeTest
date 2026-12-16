@@ -362,6 +362,16 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
               </section>
             )}
 
+            {d.opinion && (
+              <section className="panel">
+                <h3>심사평</h3>
+                <p className="small muted">
+                  건축HUB 심사의견서에서 읽은 글자입니다.{d.opinion.ocr ? " 스캔본을 글자 인식(OCR)으로 읽어 틀린 글자가 있을 수 있으니 원문 PDF와 함께 보세요." : ""}
+                </p>
+                <div className="opinion-text">{d.opinion.text}</div>
+              </section>
+            )}
+
             {d.resultFiles.length > 0 && (
               <section className="panel">
                 <h3>심사결과 서류</h3>

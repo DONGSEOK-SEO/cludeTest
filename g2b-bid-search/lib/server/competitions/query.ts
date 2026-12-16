@@ -159,9 +159,11 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
       schedule: { name: string; date: string }[] | null;
       extra: CompetitionDetail["extra"] | null;
       result_files: { kind: string; name: string }[] | null;
+      hub_opinion: string | null;
+      hub_opinion_via: string | null;
     }
   >(
-    `SELECT ${COLS}, c.purpose, c.dept, c.schedule, c.extra,
+    `SELECT ${COLS}, c.purpose, c.dept, c.schedule, c.extra, c.hub_opinion, c.hub_opinion_via,
             (SELECT jsonb_agg(jsonb_build_object('kind', f->>'kind', 'name', f->>'name')) FROM jsonb_array_elements(c.hub_result->'files') f) AS result_files
        FROM competitions c WHERE c.id = $1`,
     [id],
@@ -183,8 +185,9 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
   ]);
   const prizeKeys = new Set(winners.flatMap((w) => (w.company ?? "").split(/\s*[,+&/]\s*/).map(entrantKey)));
   const entrants = entrantRows.map((e) => ({ name: e.name, prize: prizeKeys.has(entrantKey(e.name)) }));
-  const { purpose, dept, schedule, extra, result_files, ...rest } = item;
-  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [] };
+  const { purpose, dept, schedule, extra, result_files, hub_opinion, hub_opinion_via, ...rest } = item;
+  const opinion = hub_opinion ? { text: hub_opinion, ocr: hub_opinion_via === "ocr" } : null;
+  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [], opinion };
 }
 
 /** 심사위원 한 명이 이 DB에서 심사한 공모 목록 */

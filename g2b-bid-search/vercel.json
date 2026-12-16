@@ -5,6 +5,7 @@
     { "path": "/api/cron/contracts-weekly", "schedule": "10 18 * * 0" },
     { "path": "/api/cron/contracts-weekly-2", "schedule": "10 19 * * 0" },
     { "path": "/api/cron/competitions-daily", "schedule": "0 22 * * *" },
-    { "path": "/api/cron/architects-daily", "schedule": "0 22 * * *" }
+    { "path": "/api/cron/architects-daily", "schedule": "0 22 * * *" },
+    { "path": "/api/cron/hub-opinions-daily", "schedule": "0 22 * * *" }
   ]
 }
