@@ -32,6 +32,8 @@ export async function pdfPageCount(buf: Buffer) {
 }
 
 export class OcrBudgetError extends Error {}
+/** Vision 자체가 막힘(결제 계정 없음·키 잘못됨·API 꺼짐 등). 공모 탓이 아니므로 표시하지 않고 이번 실행을 멈춘다 */
+export class OcrServiceError extends Error {}
 
 /**
  * PDF 앞쪽 maxPages 쪽을 글자로 읽는다. 이번 달 남은 쪽수가 모자라면 OcrBudgetError.
@@ -69,7 +71,8 @@ export async function ocrPdf(buf: Buffer, maxPages: number): Promise<{ text: str
     // 요청이 처리됐으면(일부 쪽 오류 포함) 쪽수만큼 과금되므로 먼저 적는다
     if (res.ok) await addUsage(want.length);
     const err = body.error?.message ?? body.responses?.[0]?.error?.message;
-    if (!res.ok || err) throw new Error(`Vision ${res.status}: ${(err ?? "").slice(0, 160)}`);
+    if (!res.ok) throw new OcrServiceError(`Vision ${res.status}: ${(err ?? "").slice(0, 200)}`);
+    if (err) throw new Error(`Vision: ${err.slice(0, 160)}`);
     for (const p of body.responses?.[0]?.responses ?? []) out.push(p.fullTextAnnotation?.text ?? "");
   }
   return { text: out.join("\n\n").trim(), pages };

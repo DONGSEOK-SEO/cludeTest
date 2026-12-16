@@ -9,7 +9,7 @@ import { pdfText } from "./docs";
 import { entrantKey, parseEntrants } from "./entrants";
 import { HubClient, type HubResultFile } from "./hub";
 import { ensureEntrants } from "./entrantsSchema";
-import { hasVision, OcrBudgetError, ocrPdf } from "./ocr";
+import { hasVision, OcrBudgetError, OcrServiceError, ocrPdf } from "./ocr";
 
 /** data/hub-entrants.json 한 줄: 열쇠는 "공고번호|차수" */
 interface ManualEntry {
@@ -137,6 +137,7 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
   let ocrPages = 0;
   let entrants = 0;
   let budget = false;
+  let stopped = "";
   const errors: string[] = [];
   for (const c of todo) {
     if (Date.now() > deadline - 15_000) break;
@@ -180,11 +181,15 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
         budget = true;
         break;
       }
+      if (e instanceof OcrServiceError) {
+        stopped = e.message;
+        break;
+      }
       const msg = (e as Error).message.slice(0, 200);
       errors.push(`${c.pbp_no}: ${msg}`);
       // 같은 서류에서 계속 막히지 않게 표시하고 넘어간다(다시 보려면 hub_ocr_at 을 비운다)
       await q(`UPDATE competitions SET hub_opinion_via = coalesce(hub_opinion_via, 'error'), hub_ocr_at = CASE WHEN $2 THEN now() ELSE hub_ocr_at END WHERE id = $1`, [c.id, vision]);
     }
   }
-  return { vision, queued: todo.length, opinions, entrants, ocrPages, ...(budget ? { budget: "이번 달 OCR 쪽수 다 씀" } : {}), ...(errors.length ? { errors: errors.slice(0, 10) } : {}) };
+  return { vision, queued: todo.length, opinions, entrants, ocrPages, ...(budget ? { budget: "이번 달 OCR 쪽수 다 씀" } : {}), ...(stopped ? { stopped } : {}), ...(errors.length ? { errors: errors.slice(0, 10) } : {}) };
 }
