@@ -10,6 +10,8 @@ const BASE = "https://www.hub.go.kr";
 const LIST = `${BASE}/portal/dps/dsr/idx-dsr-selectDesignPbpPbancList.do`;
 const BPI = `${BASE}/portal/pbp/bpi/idx-bpi-list.do`;
 const UA = "Mozilla/5.0 (compatible; buildtalk-research)";
+// 결과 서류 다운로드(fileDown2.do)는 브라우저 표시가 없는 요청에 500을 준다(2026-12-17 확인). 수집기 이름은 그대로 두고 Chrome 표시만 덧붙인다(대표 결정 2026-12-17)
+const DOWN_UA = `${UA} Chrome/131.0.0.0`;
 const GAP_MS = 500;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -335,7 +337,7 @@ export class HubClient {
         const res = await fetch(`${BASE}/cmm/fms/fileDown2.do`, {
           method: "POST",
           headers: {
-            "User-Agent": UA,
+            "User-Agent": DOWN_UA,
             "Content-Type": "application/json;charset=UTF-8",
             ...(this.cookie ? { Cookie: this.cookie } : {}),
             ...(this.csrf ? { "X-CSRF-TOKEN": this.csrf } : {}),
