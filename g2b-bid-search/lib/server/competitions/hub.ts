@@ -96,6 +96,18 @@ export interface HubWinner {
   designer: string | null;
   isWinner: boolean;
   description: string | null;
+  /** 공동응모 사무소(상세의 '공동참여자'). 단독응모면 빈 배열 */
+  partners: string[];
+}
+
+/** "주식회사 품은건축사사무소(이승철), 가온건축사사무소(고성기)" → 사무소 이름만(괄호 안 대표 건축사 이름은 버린다) */
+export function partnerNames(v: string): string[] {
+  if (!v || /단독\s*응모/.test(v)) return [];
+  return v
+    .replace(/\(\s*[가-힣]{2,5}\s*(?:[,·]\s*[가-힣]{2,5}\s*)*\)/g, "")
+    .split(/\s*[,/]\s*|\n/)
+    .map((x) => x.replace(/\s+/g, " ").trim())
+    .filter((x) => x.length >= 2);
 }
 
 export interface BpiItem {
@@ -273,14 +285,26 @@ export class HubClient {
       designPbpNo: pbpNo,
       cycl: String(cycl),
     });
-    return (d.prwinPdtList ?? []).map((x, i) => ({
-      prwinSn: Number(x.prwinSn) || i + 1,
-      award: s(x.wnpzNm) || null,
-      company: s(x.rprsBzentyNm) || null,
-      designer: s(x.rprsDsgnrNm) || null,
-      isWinner: s(x.prwinYn) === "Y",
-      description: textOf(s(x.pdtExpln)) || null,
-    }));
+    const out: HubWinner[] = [];
+    for (const [i, x] of (d.prwinPdtList ?? []).entries()) {
+      const prwinSn = Number(x.prwinSn) || i + 1;
+      // 공동응모 사무소는 입상작 상세에만 있다(2026-12-16 확인, 입상작의 약 절반이 공동응모)
+      const dtl = await this.json<{ prwinPdtDtlList?: Record<string, unknown>[] }>("/portal/dps/dpr/idx-dpr-designPbpPrwinPdtDtlList.do", {
+        designPbpNo: pbpNo,
+        cycl: String(cycl),
+        prwinSn: String(prwinSn),
+      }).catch(() => ({ prwinPdtDtlList: [] }));
+      out.push({
+        prwinSn,
+        award: s(x.wnpzNm) || null,
+        company: s(x.rprsBzentyNm) || null,
+        designer: s(x.rprsDsgnrNm) || null,
+        isWinner: s(x.prwinYn) === "Y",
+        description: textOf(s(x.pdtExpln)) || null,
+        partners: partnerNames(s(dtl.prwinPdtDtlList?.[0]?.copertnPtcpBzentyList)),
+      });
+    }
+    return out;
   }
 
   /**

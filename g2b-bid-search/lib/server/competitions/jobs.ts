@@ -155,7 +155,8 @@ async function fetchWinners(hub: HubClient, id: string, it: HubListItem) {
         id,
         uniq.map((w) => w.prwinSn),
         uniq.map((w) => w.award),
-        uniq.map((w) => w.company),
+        // 공동응모 사무소는 대표 업체 뒤에 ", "로 붙인다(건축가 집계 FIRMS가 나눠 센다)
+        uniq.map((w) => [w.company, ...w.partners].filter(Boolean).join(", ") || null),
         uniq.map((w) => w.designer),
         uniq.map((w) => w.isWinner),
         uniq.map((w) => w.description),
@@ -1177,15 +1178,17 @@ export async function runCollect({
     await hub.open();
     const stored = new Map(
       (
-        await q<Stored & { pbp_no: string; cycl: string }>(
-          `SELECT id, pbp_no, cycl, step, status, detail_at::text, winners_at::text, has_result FROM competitions WHERE source='hub'`,
+        await q<Stored & { pbp_no: string; cycl: string; winners_old: boolean | null }>(
+          // winners_old: 공동응모 사무소를 받기 전(2026-12-16 14:00 KST 이전)에 받은 당선작 → 한 번 다시 받는다
+          `SELECT id, pbp_no, cycl, step, status, detail_at::text, winners_at::text, has_result,
+                  (winners_at < '2026-12-16 14:00+09') AS winners_old FROM competitions WHERE source='hub'`,
         )
       ).map((r) => [`${r.pbp_no}|${r.cycl}`, r]),
     );
     // 이미 다 받은 공모(진행단계 그대로, 상세·당선작 있음)만 나오는 쪽이면 완료 목록은 더 넘기지 않는다(최신순 목록)
     const known = (it: HubListItem) => {
       const s = stored.get(`${it.pbpNo}|${it.cycl}`);
-      return Boolean(s?.detail_at && s.step === it.step && (it.mode !== "I" || s.winners_at));
+      return Boolean(s?.detail_at && s.step === it.step && (it.mode !== "I" || (s.winners_at && !s.winners_old)));
     };
     // 1) 목록
     const listed = new Map<string, HubListItem>();
@@ -1217,10 +1220,13 @@ export async function runCollect({
       return 9;
     };
     const detailQueue = items.filter((it) => rank(it) < 9).sort((a, b) => rank(a) - rank(b));
-    const winnerQueue = items.filter((it) => {
-      const s = stored.get(`${it.pbpNo}|${it.cycl}`);
-      return it.mode === "I" && (!s?.winners_at || s.step !== it.step);
-    });
+    // 공동응모 사무소를 받기 전에 받은 당선작(winners_old)도 한 번 다시 받는다. 처음 보는 것부터
+    const winnerQueue = items
+      .filter((it) => {
+        const s = stored.get(`${it.pbpNo}|${it.cycl}`);
+        return it.mode === "I" && (!s?.winners_at || s.step !== it.step || Boolean(s.winners_old));
+      })
+      .sort((a, b) => Number(Boolean(stored.get(`${a.pbpNo}|${a.cycl}`)?.winners_at)) - Number(Boolean(stored.get(`${b.pbpNo}|${b.cycl}`)?.winners_at)));
     let details = 0;
     let jurorRows = 0;
     let winnerSets = 0;
