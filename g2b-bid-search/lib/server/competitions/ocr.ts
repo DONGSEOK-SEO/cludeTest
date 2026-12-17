@@ -1,10 +1,10 @@
 // 스캔 PDF 글자 인식(2026-12-17, 대표가 Google Cloud Vision API 키 발급). 환경 변수 GOOGLE_VISION_KEY 가 없으면 쓰지 않는다.
 // - files:annotate(DOCUMENT_TEXT_DETECTION)는 한 번에 5쪽까지라 5쪽씩 나눠 부른다
-// - 무료 사용량(월 1,000쪽) 안에서만 쓰도록 달마다 쓴 쪽수를 ocr_usage 에 적고 OCR_MONTHLY_PAGES(기본 900)를 넘으면 멈춘다
+// - 달마다 쓴 쪽수를 ocr_usage 에 적고 OCR_MONTHLY_PAGES(기본 3,000)를 넘으면 멈춘다. 무료는 월 1,000쪽, 넘는 분은 1,000쪽당 1.5달러(대표 승인 2026-12-17: 밀린 것을 빨리 읽으려고 900→3,000)
 import "server-only";
 import { q } from "../db";
 
-const LIMIT = Number(process.env.OCR_MONTHLY_PAGES) > 0 ? Number(process.env.OCR_MONTHLY_PAGES) : 900;
+const LIMIT = Number(process.env.OCR_MONTHLY_PAGES) > 0 ? Number(process.env.OCR_MONTHLY_PAGES) : 3000;
 
 export const hasVision = () => Boolean(process.env.GOOGLE_VISION_KEY);
 
