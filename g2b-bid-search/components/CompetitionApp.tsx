@@ -3,6 +3,7 @@
 // · 심사위원 분석(지표 비교·동일 권역/분야 위촉·소재지·유형) · 공모 분석(준비 기간·분기별 발주·같은 분야/지역 공모·규모와 비용 비교)
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import ReactMarkdown from "react-markdown";
 import {
   EAIS_LIST_URL,
   SOURCE_LABEL,
@@ -373,7 +374,13 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
                 <p className="small muted">
                   건축HUB 심사의견서에서 읽은 글자입니다.{d.opinion.ocr ? " 스캔본을 글자 인식(OCR)으로 읽어 틀린 글자가 있을 수 있으니 원문 PDF와 함께 보세요." : ""}
                 </p>
-                <div className="opinion-text">{d.opinion.text}</div>
+                <div className="opinion-md">
+                  <ReactMarkdown>{d.opinion.md}</ReactMarkdown>
+                </div>
+                <details className="opinion-raw">
+                  <summary>원문 글자 그대로 보기</summary>
+                  <div className="opinion-text">{d.opinion.text}</div>
+                </details>
               </section>
             )}
 

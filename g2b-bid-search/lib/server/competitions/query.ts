@@ -14,6 +14,7 @@ import {
 import { q } from "../db";
 import { entrantKey, entryCountFrom, stripEntryTag, tidyEntrant } from "./entrants";
 import { ensureEntrants } from "./entrantsSchema";
+import { opinionMarkdown } from "../../opinionFormat";
 import { archActFromText } from "./archAct";
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -193,7 +194,10 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
     return [{ name, prize: prizeKeys.has(entrantKey(name)) }];
   });
   const { purpose, dept, schedule, extra, result_files, hub_opinion, hub_opinion_via, ...rest } = item;
-  const opinion = hub_opinion ? { text: hub_opinion, ocr: hub_opinion_via === "ocr" } : null;
+  // 원문 글자는 그대로 두고, 화면용 마크다운(심사위원·작품별 제목, 끊긴 줄 잇기)을 함께 준다
+  const opinion = hub_opinion
+    ? { text: hub_opinion, md: opinionMarkdown(hub_opinion, jurors.map((j) => j.name)), ocr: hub_opinion_via === "ocr" }
+    : null;
   return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [], opinion, entryCount: entryCountFrom(hub_opinion) };
 }
 
