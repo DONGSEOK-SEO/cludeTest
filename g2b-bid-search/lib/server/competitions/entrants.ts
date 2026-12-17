@@ -53,9 +53,16 @@ export function tidyEntrant(raw: string): string | null {
 export function entryCountFrom(text: string | null | undefined): number | null {
   if (!text) return null;
   const nums = new Set([...text.matchAll(/심사\s*번호\s*[:：]?\s*(\d{1,3})(?!\d)/g)].map((m) => Number(m[1])).filter((n) => n > 0));
-  if (nums.size < 2) return null;
-  const max = Math.max(...nums);
-  return max <= nums.size + 3 ? max : nums.size;
+  if (nums.size >= 2) {
+    const max = Math.max(...nums);
+    return max <= nums.size + 3 ? max : nums.size;
+  }
+  // 심사번호가 없는 서류: "신청작품 44개", "응모작 총 5개 작품", "제출 작품 수 : 24" 처럼 수를 그대로 적은 문장
+  const m =
+    text.match(/(?:신청|응모|제출|접수|출품|참가|참여)\s*(?:된\s*)?(?:작품|작|안|업체|팀)\s*(?:수)?\s*(?:은|는|이|가)?\s*[:：]?\s*(?:총\s*)?(\d{1,3})\s*(?:개|점|건|작|팀|편)/) ??
+    text.match(/총\s*(\d{1,3})\s*(?:개|점|건|작|팀|편)\s*(?:의\s*)?(?:작품|응모작|제출작|출품작|신청작|참가작|팀|업체)/);
+  const n = m ? Number(m[1]) : 0;
+  return n >= 2 ? n : null;
 }
 
 function cleanCell(cell: string) {
