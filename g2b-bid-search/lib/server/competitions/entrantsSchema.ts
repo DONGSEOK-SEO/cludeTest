@@ -9,6 +9,9 @@ export async function ensureEntrants() {
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS hub_opinion TEXT`);
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS hub_opinion_via TEXT`);
   await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS hub_ocr_at TIMESTAMPTZ`);
+  // 응모(참가)팀 수(2026-12-17). via: hub(심사의견서 심사번호 가짓수) / g2b(조달청 낙찰정보 참가업체수, 나라장터 행에 저장)
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS entry_count INT`);
+  await q(`ALTER TABLE competitions ADD COLUMN IF NOT EXISTS entry_count_via TEXT`);
   await q(`
     CREATE TABLE IF NOT EXISTS competition_entrants (
       competition_id BIGINT NOT NULL REFERENCES competitions(id) ON DELETE CASCADE,
