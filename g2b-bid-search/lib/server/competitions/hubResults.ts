@@ -27,7 +27,7 @@ export interface HubResult {
 
 async function saveEntrants(id: string, names: string[], via: "text" | "ocr" | "manual") {
   await q(`DELETE FROM competition_entrants WHERE competition_id = $1`, [id]);
-  const uniq = [...new Map(names.map((n) => [entrantKey(n), n.trim()])).entries()].filter(([k]) => k.length >= 2);
+  const uniq = [...new Map(names.map((n) => [entrantKey(n), n.replace(/\u0000/g, "").trim()])).entries()].filter(([k]) => k.length >= 2);
   if (!uniq.length) return 0;
   await q(
     `INSERT INTO competition_entrants (competition_id, akey, name, ord, via)
@@ -129,12 +129,12 @@ const hasText = (t: string) => t.replace(/\s/g, "").length > 40;
 export async function collectHubOpinions(hub: HubClient, deadline: number, limit = 200) {
   await ensureEntrants();
   const vision = hasVision();
-  // 2026-12-17 09:30 전 'error'는 건축HUB 다운로드 장애로 표시된 것이라 한 번 더 본다
+  // 2026-12-17 10:30 전 'error'(다운로드 장애·글자 속 NUL 저장 실패)는 한 번 더 본다
   const todo = await q<{ id: string; pbp_no: string; cycl: string; files: HubResult["files"]; via: string | null; opinion_via: string | null }>(
     `SELECT id, pbp_no, cycl, hub_result->'files' AS files, hub_result->>'via' AS via, hub_opinion_via AS opinion_via
        FROM competitions
       WHERE source = 'hub' AND jsonb_array_length(coalesce(hub_result->'files', '[]'::jsonb)) > 0
-        AND ${vision ? "(hub_ocr_at IS NULL OR (hub_opinion_via = 'error' AND hub_ocr_at < '2026-12-17 09:30+09'))" : "hub_opinion_via IS NULL"}
+        AND ${vision ? "(hub_ocr_at IS NULL OR (hub_opinion_via = 'error' AND hub_ocr_at < '2026-12-17 10:30+09'))" : "hub_opinion_via IS NULL"}
       ORDER BY notice_date DESC NULLS LAST LIMIT $1`,
     [limit],
   );
@@ -179,7 +179,7 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
       await q(
         `UPDATE competitions SET hub_opinion = coalesce($2, hub_opinion), hub_opinion_via = coalesce($3, hub_opinion_via),
                 hub_ocr_at = CASE WHEN $4 THEN now() ELSE hub_ocr_at END WHERE id = $1`,
-        [c.id, opinion?.slice(0, 60_000) ?? null, opinionVia, vision],
+        [c.id, opinion?.replace(/\u0000/g, "").slice(0, 60_000) ?? null, opinionVia, vision],
       );
     } catch (e) {
       if (e instanceof OcrBudgetError) {
