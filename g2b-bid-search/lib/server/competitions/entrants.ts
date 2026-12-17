@@ -19,7 +19,13 @@ const AWARD_WORDS = /당\s*선\s*작?|우\s*수\s*작|가\s*작|입\s*선|장\s*
 const REG_NO = /[A-Za-z×%*]{1,5}\s*[-–]\s*\d{2,6}|\b[A-Z]{2,5}\d{2,6}\b/g;
 
 /** 응모 형태 꼬리표: [단독응모]·(공동응모) 등. 건축HUB 의결서가 사무소 이름 뒤에 붙인다 */
-export const stripEntryTag = (name: string) => name.replace(/[[(（]\s*(?:단독|공동)\s*응모\s*[\])）]/g, " ").replace(/\s+/g, " ").trim();
+// 칸이 좁아 '[단독응'처럼 잘린 것, 이름 뒤 대표 건축사 '(홍길동)'·'(홍길동, 김철수)'도 뗀다
+export const stripEntryTag = (name: string) =>
+  name
+    .replace(/[[(（]\s*(?:단독|공동)\s*응?\s*모?\s*[\])）]?/g, " ")
+    .replace(/\s*[(（]\s*[가-힣]{2,4}(?:\s*[,·]\s*[가-힣]{2,4})*\s*[)）]?\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /** 글자 인식(OCR)으로 읽은 표에는 문장 조각·머리글이 섞인다. 사무소 이름으로 볼 수 있는 것만 남긴다 */
 const STRICT_OFFICE = /건축사\s*사무소|건축사무소|건축\s*사\s*사무|아키텍|architect/i;
@@ -36,7 +42,7 @@ export function tidyEntrant(raw: string): string | null {
     .replace(/\s+/g, " ")
     .trim();
   if (name.length < 3 || !STRICT_OFFICE.test(name) || JUNK.test(name)) return null;
-  if (name.replace(GENERIC, "").length < 2) return null;
+  if (name.replace(GENERIC, "").length < 1) return null; // 한 글자 이름(원·봄)도 있다
   return name;
 }
 
