@@ -24,6 +24,7 @@
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-markdown": "^10.1.0",
     "server-only": "^0.0.1",
     "unpdf": "^3.0.0",
     "write-excel-file": "^4.1.1"
