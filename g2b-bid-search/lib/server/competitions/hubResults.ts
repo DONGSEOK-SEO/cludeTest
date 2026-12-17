@@ -6,7 +6,7 @@ import "server-only";
 import manual from "@/data/hub-entrants.json";
 import { q } from "../db";
 import { pdfText } from "./docs";
-import { entrantKey, parseEntrants } from "./entrants";
+import { entrantKey, entryCountFrom, parseEntrants } from "./entrants";
 import { HubClient, HubDownloadError, type HubResultFile } from "./hub";
 import { ensureEntrants } from "./entrantsSchema";
 import { hasVision, OcrBudgetError, OcrServiceError, ocrPdf } from "./ocr";
@@ -197,4 +197,53 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
     }
   }
   return { vision, queued: todo.length, opinions, entrants, ocrPages, ...(budget ? { budget: "이번 달 OCR 쪽수 다 씀" } : {}), ...(stopped ? { stopped } : {}), ...(errors.length ? { errors: errors.slice(0, 10) } : {}) };
+}
+
+/**
+ * 응모팀 수 정리와 집계. 건축HUB는 저장된 심사의견서 글자에서 심사번호 가짓수를 세어 entry_count 에 적는다(via 'hub').
+ * 돌려주는 값: 전체 공모(겹친 것 뺀) 중 응모팀 수가 있는 건수, 출처별 건수, 나라장터 참가업체수와 건축HUB 수가 둘 다 있는 공모의 비교(검증용).
+ */
+export async function fillEntryCounts() {
+  await ensureEntrants();
+  const rows = await q<{ id: string; pbp_no: string; hub_opinion: string }>(
+    `SELECT id::text, pbp_no, hub_opinion FROM competitions WHERE hub_opinion IS NOT NULL AND entry_count IS NULL`,
+  );
+  const hit: { id: string; n: number }[] = [];
+  const miss: { no: string; len: number; hint: string }[] = [];
+  for (const r of rows) {
+    const n = entryCountFrom(r.hub_opinion);
+    if (n) hit.push({ id: r.id, n });
+    else {
+      const i = r.hub_opinion.search(/번호|응모작|작품/);
+      miss.push({ no: r.pbp_no, len: r.hub_opinion.length, hint: r.hub_opinion.slice(Math.max(0, i - 20), Math.max(0, i) + 90).replace(/\s+/g, " ") });
+    }
+  }
+  if (hit.length) {
+    await q(
+      `UPDATE competitions c SET entry_count = t.n, entry_count_via = 'hub' FROM unnest($1::bigint[], $2::int[]) AS t(id, n) WHERE c.id = t.id`,
+      [hit.map((h) => h.id), hit.map((h) => h.n)],
+    );
+  }
+  const [tot] = await q<{ total: string; own: string; any: string }>(
+    `SELECT count(*)::text AS total,
+            count(*) FILTER (WHERE c.entry_count IS NOT NULL)::text AS own,
+            count(*) FILTER (WHERE c.entry_count IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM competitions d WHERE d.dup_of = c.id AND d.entry_count IS NOT NULL))::text AS any
+       FROM competitions c WHERE c.dup_of IS NULL`,
+  );
+  const bySource = await q<{ source: string; total: string; n: string }>(
+    `SELECT c.source, count(*)::text AS total,
+            count(*) FILTER (WHERE c.entry_count IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM competitions d WHERE d.dup_of = c.id AND d.entry_count IS NOT NULL))::text AS n
+       FROM competitions c WHERE c.dup_of IS NULL GROUP BY c.source ORDER BY c.source`,
+  );
+  const g2bDist = await q<{ n: number; cnt: string }>(
+    `SELECT entry_count AS n, count(*)::text AS cnt FROM competitions WHERE entry_count_via = 'g2b' GROUP BY entry_count ORDER BY entry_count`,
+  );
+  const pairs = await q<{ no: string; g2b: number; hub: number }>(
+    `SELECT d.pbp_no AS no, d.entry_count AS g2b, c.entry_count AS hub
+       FROM competitions d JOIN competitions c ON c.id = d.dup_of
+      WHERE d.entry_count_via = 'g2b' AND c.entry_count_via = 'hub' LIMIT 60`,
+  );
+  return { hubFilled: hit.length, hubMiss: miss.slice(0, 50), total: Number(tot.total), withCount: Number(tot.any), own: Number(tot.own), bySource, g2bDist, pairs };
 }

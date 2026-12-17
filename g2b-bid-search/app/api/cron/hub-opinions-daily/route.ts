@@ -3,7 +3,7 @@
 import { NextResponse } from "next/server";
 import { checkSecret } from "@/lib/server/contracts/jobs";
 import { HubClient } from "@/lib/server/competitions/hub";
-import { collectHubOpinions, collectHubResults } from "@/lib/server/competitions/hubResults";
+import { collectHubOpinions, collectHubResults, fillEntryCounts } from "@/lib/server/competitions/hubResults";
 
 export const maxDuration = 300;
 
@@ -16,7 +16,8 @@ export async function GET(request: Request) {
     // 서류 목록(hub_result)을 먼저 받는다. 매일 수집(competitions-daily)은 건축HUB 시간이 모자라 이 단계까지 못 가는 날이 많다
     const results = await collectHubResults(hub, started + 100_000);
     const opinions = await collectHubOpinions(hub, started + 250_000);
-    return NextResponse.json({ results, opinions });
+    const entryCounts = await fillEntryCounts();
+    return NextResponse.json({ results, opinions, entryCounts });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

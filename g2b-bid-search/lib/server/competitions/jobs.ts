@@ -17,6 +17,7 @@ import { callAll, callPage, str, num as g2bNum } from "../g2b";
 import { EAIS_TABS, EaisClient, eaisDetail, eaisFileUrl, USAGE, type EaisItem } from "./eais";
 import { HUB_TABS, HubClient, type BpiItem, type HubListItem } from "./hub";
 import { collectHubOpinions, collectHubResults } from "./hubResults";
+import { ensureEntrants } from "./entrantsSchema";
 import { SeoulClient, seoulDetailUrl } from "./seoul";
 import { ensureSchema } from "./schema";
 
@@ -1037,14 +1038,19 @@ export async function fillUsage() {
  */
 async function collectG2bWinners(days: number, deadline = Infinity, until?: string) {
   if (!process.env.DATA_GO_KR_KEY?.trim()) return { skipped: "DATA_GO_KR_KEY 없음" };
-  const rows = await q<{ pbp_no: string; target: string }>(
-    `SELECT c.pbp_no, coalesce(c.dup_of, c.id)::text AS target FROM competitions c
-      WHERE c.source = 'g2b'
-        AND NOT EXISTS (SELECT 1 FROM competition_winners w WHERE w.competition_id = coalesce(c.dup_of, c.id))`,
+  await ensureEntrants();
+  // 당선작이 없는 공모 + 참가업체수를 아직 못 받은 공모. 참가업체수(prtcptCnum)는 나라장터 행 자체에 적어 둔다(entry_count_via 'g2b')
+  const rows = await q<{ id: string; pbp_no: string; target: string; no_winner: boolean; no_count: boolean }>(
+    `SELECT c.id::text, c.pbp_no, coalesce(c.dup_of, c.id)::text AS target,
+            NOT EXISTS (SELECT 1 FROM competition_winners w WHERE w.competition_id = coalesce(c.dup_of, c.id)) AS no_winner,
+            c.entry_count IS NULL AS no_count
+       FROM competitions c WHERE c.source = 'g2b'`,
   );
-  if (!rows.length) return { found: 0, calls: 0 };
-  const targetOf = new Map(rows.map((r) => [r.pbp_no, r.target]));
+  const todo = rows.filter((r) => r.no_winner || r.no_count);
+  if (!todo.length) return { found: 0, calls: 0 };
+  const rowOf = new Map(todo.map((r) => [r.pbp_no, r]));
   const won = new Map<string, { company: string; at: string }>();
+  const counts = new Map<string, { n: number; at: string }>();
   let calls = 0;
   let stopped = false;
   const today = until && until < todayKst() ? until : todayKst();
@@ -1062,12 +1068,18 @@ async function collectG2bWinners(days: number, deadline = Infinity, until?: stri
         bidNtceNm: kw,
       });
       for (const r of raw) {
-        const target = targetOf.get(str(r.bidNtceNo));
-        const company = str(r.bidwinnrNm);
-        if (!target || !company) continue;
+        const row = rowOf.get(str(r.bidNtceNo));
+        if (!row) continue;
         const at = normDateTime(r.fnlSucsfDate) || normDateTime(r.rlOpengDt);
-        const cur = won.get(target);
-        if (!cur || at > cur.at) won.set(target, { company, at }); // 재공고·재입찰이면 나중 결과
+        const n = Number(str(r.prtcptCnum));
+        if (row.no_count && Number.isInteger(n) && n > 0) {
+          const cur = counts.get(row.id);
+          if (!cur || at > cur.at) counts.set(row.id, { n, at });
+        }
+        const company = str(r.bidwinnrNm);
+        if (!row.no_winner || !company) continue;
+        const cur = won.get(row.target);
+        if (!cur || at > cur.at) won.set(row.target, { company, at }); // 재공고·재입찰이면 나중 결과
       }
     }
   }
@@ -1080,7 +1092,22 @@ async function collectG2bWinners(days: number, deadline = Infinity, until?: stri
       [ids, ids.map((id) => won.get(id)!.company)],
     );
   }
-  return { waiting: rows.length, found: won.size, calls, ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}) };
+  if (counts.size) {
+    const ids = [...counts.keys()];
+    await q(
+      `UPDATE competitions c SET entry_count = t.n, entry_count_via = 'g2b'
+         FROM unnest($1::bigint[], $2::int[]) AS t(id, n) WHERE c.id = t.id`,
+      [ids, ids.map((id) => counts.get(id)!.n)],
+    );
+  }
+  return {
+    waiting: rows.filter((r) => r.no_winner).length,
+    found: won.size,
+    countWaiting: rows.filter((r) => r.no_count).length,
+    counts: counts.size,
+    calls,
+    ...(stopped ? { stopped: "시간 부족, 오래된 구간은 다음에" } : {}),
+  };
 }
 
 /**
