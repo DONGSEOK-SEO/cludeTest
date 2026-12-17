@@ -167,7 +167,7 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
           const r = await ocrPdf(await hub.resultFile(main.file), RESULT_PAGES);
           ocrPages += r.pages;
           const jurorOrgs = await q<{ org: string }>(`SELECT DISTINCT org FROM competition_jurors WHERE competition_id = $1 AND org IS NOT NULL`, [c.id]);
-          const names = parseEntrants(r.text, new Set(jurorOrgs.map((j) => entrantKey(j.org))));
+          const names = parseEntrants(r.text, new Set(jurorOrgs.map((j) => entrantKey(j.org))), true);
           if (names.length) {
             await saveEntrants(c.id, names, "ocr");
             await q(`UPDATE competitions SET hub_result = jsonb_set(hub_result, '{via}', '"ocr"') WHERE id = $1`, [c.id]);

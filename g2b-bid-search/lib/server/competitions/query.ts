@@ -12,7 +12,7 @@ import {
   isPhase,
 } from "../../competition-types";
 import { q } from "../db";
-import { entrantKey, stripEntryTag } from "./entrants";
+import { entrantKey, entryCountFrom, stripEntryTag, tidyEntrant } from "./entrants";
 import { ensureEntrants } from "./entrantsSchema";
 import { archActFromText } from "./archAct";
 
@@ -181,16 +181,20 @@ export async function competitionDetail(id: string): Promise<CompetitionDetail |
       `SELECT rank_sn, award, company, designer, is_winner, description FROM competition_winners WHERE competition_id = $1 ORDER BY rank_sn`,
       [id],
     ),
-    q<{ name: string }>(`SELECT name FROM competition_entrants WHERE competition_id = $1 ORDER BY ord`, [id]),
+    q<{ name: string; via: string }>(`SELECT name, via FROM competition_entrants WHERE competition_id = $1 ORDER BY ord`, [id]),
   ]);
   const prizeKeys = new Set(winners.flatMap((w) => (w.company ?? "").split(/\s*[,+&/]\s*/).map(entrantKey)));
-  const entrants = entrantRows.map((e) => {
-    const name = stripEntryTag(e.name); // 2026-12-17 전 저장분에 [단독응모]가 붙은 것이 있다
-    return { name, prize: prizeKeys.has(entrantKey(name)) };
+  // 직원이 읽은 것(manual)은 그대로, 글자 PDF·OCR로 읽은 것은 사무소 이름 꼴만(2026-12-17 전 저장분에 문장 조각·[단독응모]가 섞여 있다)
+  const seen = new Set<string>();
+  const entrants = entrantRows.flatMap((e) => {
+    const name = e.via === "manual" ? stripEntryTag(e.name) : tidyEntrant(e.name);
+    if (!name || seen.has(entrantKey(name))) return [];
+    seen.add(entrantKey(name));
+    return [{ name, prize: prizeKeys.has(entrantKey(name)) }];
   });
   const { purpose, dept, schedule, extra, result_files, hub_opinion, hub_opinion_via, ...rest } = item;
   const opinion = hub_opinion ? { text: hub_opinion, ocr: hub_opinion_via === "ocr" } : null;
-  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [], opinion };
+  return { item: withUrl(rest), purpose, dept, schedule: schedule ?? [], extra: extra ?? {}, jurors, winners, entrants, resultFiles: result_files ?? [], opinion, entryCount: entryCountFrom(hub_opinion) };
 }
 
 /** 심사위원 한 명이 이 DB에서 심사한 공모 목록 */

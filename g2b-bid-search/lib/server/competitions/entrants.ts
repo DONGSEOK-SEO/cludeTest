@@ -21,6 +21,37 @@ const REG_NO = /[A-Za-z×%*]{1,5}\s*[-–]\s*\d{2,6}|\b[A-Z]{2,5}\d{2,6}\b/g;
 /** 응모 형태 꼬리표: [단독응모]·(공동응모) 등. 건축HUB 의결서가 사무소 이름 뒤에 붙인다 */
 export const stripEntryTag = (name: string) => name.replace(/[[(（]\s*(?:단독|공동)\s*응모\s*[\])）]/g, " ").replace(/\s+/g, " ").trim();
 
+/** 글자 인식(OCR)으로 읽은 표에는 문장 조각·머리글이 섞인다. 사무소 이름으로 볼 수 있는 것만 남긴다 */
+const STRICT_OFFICE = /건축사\s*사무소|건축사무소|건축\s*사\s*사무|아키텍|architect/i;
+const JUNK = /\d\s*(?:백만|천만|억|만)?\s*원|설계비|공사비|규모|계획|연계|구현|부여|조화|가변|배치|동선|[○□◯]|\(\s*\)/;
+const GENERIC = /\(주\)|㈜|주식회사|유한회사|\(유\)|종합|건축사\s*사무소|건축사무소|건축사|사무소|건축|\s/g;
+
+/**
+ * 저장된 참가 사무소 이름을 다듬는다: '(대표 홍길동' 꼬리·응모 꼬리표를 떼고, 사무소 이름이 아니면 null.
+ * '(주)건축사사무소'처럼 고유한 부분이 없는 조각(OCR이 이름을 두 줄로 나눈 것)도 버린다.
+ */
+export function tidyEntrant(raw: string): string | null {
+  const name = stripEntryTag(raw)
+    .replace(/\s*[(（]\s*대표.*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (name.length < 3 || !STRICT_OFFICE.test(name) || JUNK.test(name)) return null;
+  if (name.replace(GENERIC, "").length < 2) return null;
+  return name;
+}
+
+/**
+ * 심사의견서 글자에서 응모작 수를 어림한다. 심사위원마다 '심사번호 : n'을 전부 적으므로 서로 다른 번호 수가 곧 응모작 수다.
+ * OCR이 번호를 잘못 읽은 것(예: 9개뿐인데 89)이 섞일 수 있어, 가장 큰 번호가 번호 가짓수보다 훨씬 크면 가짓수를 쓴다.
+ */
+export function entryCountFrom(text: string | null | undefined): number | null {
+  if (!text) return null;
+  const nums = new Set([...text.matchAll(/심사\s*번호\s*[:：]?\s*(\d{1,3})(?!\d)/g)].map((m) => Number(m[1])).filter((n) => n > 0));
+  if (nums.size < 2) return null;
+  const max = Math.max(...nums);
+  return max <= nums.size + 3 ? max : nums.size;
+}
+
 function cleanCell(cell: string) {
   return stripEntryTag(cell)
     .replace(/㈜/g, "(주)")
@@ -35,9 +66,9 @@ function cleanCell(cell: string) {
 
 /**
  * 의결서 글자 → 참가 사무소 이름(나온 순서, 중복 없음).
- * exclude: 빼야 할 이름의 entrantKey(그 공모 심사위원 소속 등)
+ * exclude: 빼야 할 이름의 entrantKey(그 공모 심사위원 소속 등). strict: OCR 글자일 때 사무소 이름 꼴만 남긴다(tidyEntrant)
  */
-export function parseEntrants(text: string, exclude: Set<string> = new Set()): string[] {
+export function parseEntrants(text: string, exclude: Set<string> = new Set(), strict = false): string[] {
   const cut = text.search(CUT);
   const body = cut > 0 ? text.slice(0, cut) : text;
   const out = new Map<string, string>();
@@ -50,9 +81,11 @@ export function parseEntrants(text: string, exclude: Set<string> = new Set()): s
         if (!/[가-힣A-Za-z]{2}/.test(name) || !OFFICEISH.test(name) || NOT_NAME.test(name)) continue;
         // 사무소 이름 꼴: '건축사사무소'·'건축'·영문 회사명 등이 있고, 문장이 아닌 것
         if (/[.?!]$|습니다|함$|임$/.test(name) || name.split(" ").length > 5) continue;
-        const key = entrantKey(name);
+        const tidy = strict ? tidyEntrant(name) : name;
+        if (!tidy) continue;
+        const key = entrantKey(tidy);
         if (key.length < 2 || exclude.has(key) || out.has(key)) continue;
-        out.set(key, name);
+        out.set(key, tidy);
         if (out.size >= 80) return [...out.values()];
       }
     }
