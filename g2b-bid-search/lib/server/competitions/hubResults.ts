@@ -201,6 +201,7 @@ export async function collectHubOpinions(hub: HubClient, deadline: number, limit
 
 /**
  * 응모팀 수 정리와 집계. 건축HUB는 저장된 심사의견서 글자에서 심사번호 가짓수를 세어 entry_count 에 적는다(via 'hub').
+ * 나라장터 참가업체수(via 'g2b')는 건축HUB 수와 15건 모두 달라(계약 단계 업체 수로 보임) 응모팀 수로 세지 않는다(2026-12-17 확인).
  * 돌려주는 값: 전체 공모(겹친 것 뺀) 중 응모팀 수가 있는 건수, 출처별 건수, 나라장터 참가업체수와 건축HUB 수가 둘 다 있는 공모의 비교(검증용).
  */
 export async function fillEntryCounts() {
@@ -224,17 +225,15 @@ export async function fillEntryCounts() {
       [hit.map((h) => h.id), hit.map((h) => h.n)],
     );
   }
-  const [tot] = await q<{ total: string; own: string; any: string }>(
+  const [tot] = await q<{ total: string; own: string; any: string; opin: string }>(
     `SELECT count(*)::text AS total,
-            count(*) FILTER (WHERE c.entry_count IS NOT NULL)::text AS own,
-            count(*) FILTER (WHERE c.entry_count IS NOT NULL
-                                OR EXISTS (SELECT 1 FROM competitions d WHERE d.dup_of = c.id AND d.entry_count IS NOT NULL))::text AS any
+            count(*) FILTER (WHERE c.entry_count IS NOT NULL)::text AS own, count(*) FILTER (WHERE c.hub_opinion IS NOT NULL)::text AS opin,
+            count(*) FILTER (WHERE c.entry_count_via = 'hub')::text AS any
        FROM competitions c WHERE c.dup_of IS NULL`,
   );
   const bySource = await q<{ source: string; total: string; n: string }>(
     `SELECT c.source, count(*)::text AS total,
-            count(*) FILTER (WHERE c.entry_count IS NOT NULL
-                                OR EXISTS (SELECT 1 FROM competitions d WHERE d.dup_of = c.id AND d.entry_count IS NOT NULL))::text AS n
+            count(*) FILTER (WHERE c.entry_count_via = 'hub')::text AS n
        FROM competitions c WHERE c.dup_of IS NULL GROUP BY c.source ORDER BY c.source`,
   );
   const g2bDist = await q<{ n: number; cnt: string }>(
@@ -245,5 +244,5 @@ export async function fillEntryCounts() {
        FROM competitions d JOIN competitions c ON c.id = d.dup_of
       WHERE d.entry_count_via = 'g2b' AND c.entry_count_via = 'hub' LIMIT 60`,
   );
-  return { hubFilled: hit.length, hubMiss: miss.slice(0, 50), total: Number(tot.total), withCount: Number(tot.any), own: Number(tot.own), bySource, g2bDist, pairs };
+  return { hubFilled: hit.length, hubMiss: miss.slice(0, 50), total: Number(tot.total), withCount: Number(tot.any), own: Number(tot.own), opinions: Number(tot.opin), bySource, g2bDist, pairs };
 }
