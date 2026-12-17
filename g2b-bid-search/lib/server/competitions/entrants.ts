@@ -18,8 +18,11 @@ const NOT_NAME = /공모|사업|건립|신축|증축|개축|리모델링|일\s*�
 const AWARD_WORDS = /당\s*선\s*작?|우\s*수\s*작|가\s*작|입\s*선|장\s*려\s*상?|미\s*입\s*상|입\s*상\s*작?|\d+\s*등\s*작?|\d+\s*위|순\s*위/g;
 const REG_NO = /[A-Za-z×%*]{1,5}\s*[-–]\s*\d{2,6}|\b[A-Z]{2,5}\d{2,6}\b/g;
 
+/** 응모 형태 꼬리표: [단독응모]·(공동응모) 등. 건축HUB 의결서가 사무소 이름 뒤에 붙인다 */
+export const stripEntryTag = (name: string) => name.replace(/[[(（]\s*(?:단독|공동)\s*응모\s*[\])）]/g, " ").replace(/\s+/g, " ").trim();
+
 function cleanCell(cell: string) {
-  return cell
+  return stripEntryTag(cell)
     .replace(/㈜/g, "(주)")
     .replace(/\(\s*주\s*\)/g, "(주)")
     .replace(REG_NO, " ")
