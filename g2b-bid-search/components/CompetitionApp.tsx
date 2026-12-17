@@ -347,10 +347,15 @@ export default function CompetitionApp({ authEnabled, id }: { authEnabled: boole
                 </ul>
               </section>
             )}
-            {d.entrants.length > 0 && (
+            {(d.entrants.length > 0 || d.entryCount != null) && (
               <section className="panel">
-                <h3>참가 사무소</h3>
-                <p className="small muted">심사결과(의결서)에 적힌 사무소 {d.entrants.length}곳입니다. 미입상 사무소도 포함합니다.</p>
+                <h3>참가 사무소{d.entryCount != null ? ` · 응모 ${d.entryCount}팀` : ""}</h3>
+                <p className="small muted">
+                  {d.entryCount != null ? `심사의견서의 심사번호로 센 응모작은 ${d.entryCount}팀입니다. ` : ""}
+                  {d.entrants.length > 0
+                    ? `심사결과(의결서)에서 이름이 확인된 사무소는 ${d.entrants.length}곳입니다. 미입상 사무소는 대부분 이름이 공개되지 않습니다.`
+                    : "사무소 이름은 당선·입상작에서 확인하세요. 미입상 사무소는 이름이 공개되지 않습니다."}
+                </p>
                 <ul className="crecent">
                   {d.entrants.map((e) => (
                     <li key={e.name}>
